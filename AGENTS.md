@@ -201,7 +201,8 @@ make e2e-connect # real extended-CONNECT round trips: HTTP/2 (RFC 8441) via
 ```
 
 `e2e` is already in the gate, but run it early and often on protocol or
-browser-facing changes: it is the slowest target.
+browser-facing changes: it is the slowest target. Nothing ships until they all
+pass, and nothing is tagged until they all pass — see *Release practice*.
 
 ## MC/DC rule (know this before writing any boolean condition)
 
@@ -640,6 +641,28 @@ Makefile        the repeatable gate: make gate (the full set) plus the
                     model-axes / cost /
                     live / branchcov / coverage / e2e targets
 ```
+
+## Release practice: the wire is not version-negotiable
+
+Tags annotate finished work and HEAD is always usable; there is no CHANGELOG.
+The annotated tag message is the record — write the peer-observable delta
+there, not in a changelog file (`git tag -n20 v0.9.0` shows the pattern).
+
+- A **major** bump is reserved for changes that force an application or a wire
+  peer to change: removed or renamed exported symbols, changed signatures, a
+  raised Go toolchain floor, or a **new default that rejects wire the previous
+  release accepted**.
+- **Wire-conformance fixes ship in minors**, even peer-observable ones. `/vN`
+  gives an application two Go APIs, not two wire behaviors: a peer sees whatever
+  the deployed binary does, so holding a conformance fix back to a major
+  protects nobody. v0.8.0, v0.9.0 and v0.11.0 all changed what a peer observes.
+- Leniency the RFCs allow to be dropped is a **feature, not a default**: add it
+  as an option, default off, and let the default flip be the major (the
+  strict-compression candidate in `doc/MODEL-HYGIENE.md` works this way).
+- **A deleted ledger entry is the sharpest release note there is.** A divergence
+  the models no longer have to excuse was fixed; name the deleted IDs in the tag
+  message (v0.11.0 deleted `MAY:decompress-close-omitted` and
+  `MAY:decompress-size-close-omitted`).
 
 ## Workflow
 
