@@ -2359,6 +2359,7 @@ type RawConn struct {
 	inflaterRst  flate.Resetter // the same object, used to reset per message
 	inflateBuf   *bytes.Buffer
 	inflateLimit inflateGuard // bounds the decompressed output at maxMessageSize
+	inflateProbe probeGuard   // bounds each boundary probe's output the same way
 	inflateCopy  []byte       // io.CopyBuffer scratch, sized once
 	inflateWire  []byte       // payload + the four RFC bytes, grown to the largest message
 }
@@ -3718,7 +3719,9 @@ func (c *RawConn) decodeStream(segment []byte, withTail bool) error {
 // src[start:]. The flate decoder is the oracle: it returns success exactly
 // when a final block is reached (any trailing bytes are ignored) and an error
 // otherwise, so the predicate is monotone in the prefix length and a binary
-// search pins the first boundary.
+// search pins the first boundary. Each probe is capped by probeGuard, which is
+// what keeps this search's inflated bytes proportional to the connection's size
+// bound rather than to the peer's payload.
 func (c *RawConn) finalBlockBoundary(src []byte, start int) int {
 	if !c.probeClean(src[start:]) {
 		return -1
@@ -3739,8 +3742,10 @@ func (c *RawConn) finalBlockBoundary(src []byte, start int) int {
 
 // probeClean reports whether the flate decoder, re-armed on segment, reaches
 // a BFINAL block (a complete DEFLATE stream). The decompressed output is
-// discarded; only the terminal state of the decode matters. The copy uses the
-// per-connection inflateCopy scratch so the probe is allocation-free.
+// discarded through probeGuard, so the probe inflates no further than the
+// largest payload this connection accepts; only the terminal state of the decode
+// matters. The copy uses the per-connection inflateCopy scratch so the probe is
+// allocation-free.
 func (c *RawConn) probeClean(segment []byte) bool {
 	c.inflateSrc.Reset(segment)
 	resetErr := c.inflaterRst.Reset(c.inflateSrc, nil)
@@ -3748,7 +3753,9 @@ func (c *RawConn) probeClean(segment []byte) bool {
 		return false
 	}
 
-	_, err := io.CopyBuffer(io.Discard, c.inflater, c.inflateCopy)
+	c.inflateProbe.n = 0
+	c.inflateProbe.limit = int(c.fc.maxMsg)
+	_, err := io.CopyBuffer(&c.inflateProbe, c.inflater, c.inflateCopy)
 
 	return err == nil
 }
@@ -3761,6 +3768,49 @@ func (c *RawConn) probeClean(segment []byte) bool {
 type inflateGuard struct {
 	buf   *bytes.Buffer
 	limit int
+}
+
+// probeGuard is the boundary probe's sink: it discards the decompressed output
+// but stops the copy once more than limit bytes have passed through, so a probe
+// cannot inflate further than the largest payload the connection accepts.
+//
+// The bound is what keeps the search's cost on the connection's terms rather
+// than the peer's. Locating a final-block boundary means asking the decoder
+// whether a candidate prefix ends in a BFINAL block, and the only oracle for
+// that question is decoding it — so without a cap, a small high-ratio payload
+// makes every probe inflate the whole message: work proportional to the
+// *decompressed* size, which a peer picks freely, multiplied by the number of
+// probes, while the size bound this connection agreed to is not consulted until
+// the guarded decode at the end. With the cap, each probe costs at most
+// maxMessageSize inflated bytes, and a message whose inflation exceeds the
+// limit is rejected for exactly the price of reaching the limit once per probe.
+//
+// Capping decides nothing that the unbounded probe would decide differently:
+// the output of a probe on a prefix is a prefix of the message's output, so a
+// message within the limit never needs a probe to inflate past it, and a probe
+// that hits the cap has already seen more output than the connection will
+// accept. The search then reports "no complete stream in this prefix", the
+// guarded decode that follows reaches the same verdict, and errMessageTooBig is
+// the outcome either way.
+//
+// Like inflateGuard this is a per-connection field, so the sink costs no
+// allocation per probe; its total is the counter the containment ledger pins
+// (model/cost/LEDGER.json), and it is cumulative over the connection's life so
+// a test can diff it around a single message.
+type probeGuard struct {
+	n     int   // output through the probe now running
+	total int64 // output through every probe on this connection
+	limit int
+}
+
+func (g *probeGuard) Write(chunk []byte) (int, error) {
+	g.n += len(chunk)
+	g.total += int64(len(chunk))
+	if g.n > g.limit {
+		return 0, errMessageTooBig
+	}
+
+	return len(chunk), nil
 }
 
 func (g *inflateGuard) Write(p []byte) (int, error) {

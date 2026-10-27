@@ -3,6 +3,8 @@ package ws
 import (
 	"bufio"
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -226,5 +228,38 @@ func BenchmarkAcceptKey(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		_ = acceptKey(key)
+	}
+}
+
+// BenchmarkDecompressHighRatio measures the rejected path of a small,
+// high-ratio compressed message: the wire is a few dozen kilobytes and the
+// payload it stands for is orders of magnitude larger, past maxMessageSize.
+// The boundary probe has to reach the size bound and stop, so the cost per
+// message tracks the connection's bound and not the peer's payload — the three
+// cases inflate to 1 MiB, 16 MiB and 64 MiB at a 64 KiB limit and cost the same.
+// The counter side of this is pinned by TestProbeInflateWorkIsCappedBySizeLimit
+// (model/cost/LEDGER.json, ENV:inflate-probe-work); this is the same fact on a
+// time axis, for regression watching rather than for the gate.
+func BenchmarkDecompressHighRatio(b *testing.B) {
+	const limit = 64 << 10
+
+	for _, inflated := range []int{1 << 20, 16 << 20, 64 << 20} {
+		wire := zerosStream(b, inflated)
+
+		b.Run(fmt.Sprintf("%dMiB-inflated", inflated>>20), func(b *testing.B) {
+			raw := compressedConn(limit)
+
+			b.ReportAllocs()
+			b.ResetTimer()
+
+			for range b.N {
+				_, err := raw.decompress(wire)
+				if !errors.Is(err, errMessageTooBig) {
+					b.Fatalf("decompress(%d MiB inflated) = %v, want errMessageTooBig", inflated>>20, err)
+				}
+			}
+
+			b.SetBytes(int64(len(wire)))
+		})
 	}
 }

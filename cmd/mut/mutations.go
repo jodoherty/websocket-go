@@ -202,6 +202,14 @@ func decompressionMutations() []mutation {
 			Invariant: "a stream of exactly four bytes is the shortest legal flushed tail; " +
 				"the check must reject only shorter streams",
 		},
+		{
+			Name:        "probe-inflate-cap-drop",
+			Pattern:     "if g.n > g.limit {\n\t\treturn 0, errMessageTooBig",
+			Replacement: guardDropClause + "\n\t\treturn 0, errMessageTooBig",
+			Invariant: "the final-block boundary probe must stop inflating at maxMessageSize; " +
+				"uncapped, a small high-ratio payload costs its inflated size once per probe, " +
+				"and only the containment witness measures that (ws/cost_test.go)",
+		},
 	}
 }
 

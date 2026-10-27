@@ -1,0 +1,13 @@
+[
+  {
+    "id": "ENV:inflate-probe-work",
+    "envelope": "probe_inflate_bytes(message) <= (1 + ceil(log2(len(compressed)))) * (maxMessageSize + inflateCopyScratch)",
+    "measured": "RawConn.inflateProbe.total diffed around one decompress() call — ws/cost_test.go TestProbeInflateWorkIsCappedBySizeLimit logs it per case: 98,304 bytes at a 64 KiB limit for wires inflating to 1 MiB, 16 MiB and 64 MiB (identical across all three, so the work does not track the peer's payload)",
+    "tests": [
+      "TestProbeInflateWorkIsCappedBySizeLimit",
+      "TestProbeCapRejectsOnlyPastTheLimit"
+    ],
+    "witness": "ws/cost_test.go (zerosStream builds a complete stream inflating to 1 MiB / 16 MiB / 64 MiB at a 64 KiB limit)",
+    "reason": "Locating a final-block boundary means asking the decoder whether a candidate prefix ends in a final block, and decoding is the only oracle for that question — so the probe's cost is an output-side quantity the peer chooses, while the counterparty's size limit is the number this connection agreed to. The contract is that no per-message work exceeds the cost of reaching the size bound once per probe. probeGuard implements the cap; the acceptance half of the witness pins that capping decides nothing the unbounded probe would decide differently, because a probe's output is a prefix of the message's output. Measured, not argued: the counter counts bytes the probe actually inflated."
+  }
+]
