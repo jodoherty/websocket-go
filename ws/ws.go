@@ -2560,13 +2560,15 @@ func (c *RawConn) readNextFrame() (frame, error) {
 		if retry {
 			continue
 		}
-		if errors.Is(connErr, io.EOF) {
+		if isTransportEnd(connErr) {
 			// The transport ended without a close frame: an abnormal
 			// closure (RFC 6455 §7.1.5). Report status 1006 — a code
 			// that is never transmitted on the wire — and never as
 			// io.EOF, the documented clean-close signal, so transport
 			// loss stays distinguishable from a normal protocol
-			// shutdown.
+			// shutdown. The same resolution covers the peer's bytes stopping
+			// part-way through a frame, which is what a dropped network does
+			// most often; see isTransportEnd.
 			return frame{}, c.finish(errTransportAbnormalClose)
 		}
 		if errors.Is(connErr, errProtocol) {
@@ -2751,6 +2753,19 @@ func isReadTimeout(err error) bool {
 	var nerr net.Error
 
 	return errors.As(err, &nerr) && nerr.Timeout()
+}
+
+// isTransportEnd reports whether err is the transport ending rather than a
+// failure inside one that is still up: io.EOF when the peer's bytes stop at a
+// read boundary, and io.ErrUnexpectedEOF when they stop part-way through a
+// frame header, a length field, or a payload — what io.ReadFull reports for a
+// truncated read. RFC 6455 §7.1.5 makes both the same thing: no Close frame was
+// received, so the connection closed abnormally. Treating only the
+// boundary-shaped half as a transport end reports the common abrupt drop (a
+// mid-frame network failure) as a bare I/O error carrying no close code, which
+// is the shape applications are told never to see.
+func isTransportEnd(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // resolvePeerClose validates a close frame received from the peer and
@@ -4328,8 +4343,10 @@ var (
 // ends without a close frame (RFC 6455 §7.1.5): status 1006, which is never
 // transmitted on the wire, and deliberately not io.EOF — that is the
 // documented clean-close signal, so transport loss stays distinguishable
-// from a normal protocol shutdown. Shared by every connection: the value is
-// never mutated.
+// from a normal protocol shutdown. Both end shapes resolve to it — the peer's
+// bytes stopping at a read boundary and stopping part-way through a frame —
+// because the section turns on whether a Close frame was received, not on where
+// the bytes stopped. Shared by every connection: the value is never mutated.
 var errTransportAbnormalClose = &CloseError{
 	Code:   StatusAbnormalClosure,
 	Reason: "connection closed without a close frame",

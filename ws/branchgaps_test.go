@@ -132,14 +132,21 @@ func TestCloseRejectsOutOfRangeCode(t *testing.T) {
 	}
 }
 
-// TestReadFrameTruncatedHeader pins the header read failure: a stream that
-// ends mid-header must produce a wrapped I/O error, not a panic.
+// TestReadFrameTruncatedHeader pins the header read failure at both layers: a
+// stream that ends mid-header makes the codec report a wrapped I/O error rather
+// than panic or hand back a nil frame, and the connection resolves that end of
+// stream as an abnormal closure (RFC 6455 §7.1.5 — the missing Close frame is
+// what the status describes, and a mid-frame drop is exactly that).
 func TestReadFrameTruncatedHeader(t *testing.T) {
-	c := newTestConn([]byte{0x81}, true) // only 1 of the 2 header bytes
+	_, codecErr := newTestCodec([]byte{0x81}, true).readFrame() // 1 of 2 header bytes
+	if codecErr == nil || !strings.Contains(codecErr.Error(), "read frame header") {
+		t.Fatalf("readFrame on truncated header = %v, want a header read error", codecErr)
+	}
 
-	_, _, err := c.ReadMessage()
-	if err == nil || !strings.Contains(err.Error(), "read frame header") {
-		t.Fatalf("ReadMessage on truncated header = %v, want a header read error", err)
+	_, _, connErr := newTestConn([]byte{0x81}, true).ReadMessage()
+	code, _, ok := CloseCode(connErr)
+	if !ok || code != StatusAbnormalClosure {
+		t.Fatalf("ReadMessage on truncated header = %v (code %d, %v), want close 1006", connErr, code, ok)
 	}
 }
 

@@ -95,6 +95,16 @@ frames, a client under test receives unmasked ones, RFC 6455 §5.1).
   (control not FIN), `pingbig` (control payload >125), `big` (frame > limit)
 - transport end: `eof`
 
+`eof` is one class standing for a set of concretizations: the peer's bytes may
+stop at a read boundary (`io.EOF`) or part-way through a header, a length field,
+a mask key, or a payload (`io.ErrUnexpectedEOF`, what `io.ReadFull` reports).
+The machine collapses them correctly — §7.1.5 turns on the absent Close frame and
+nowhere on where the bytes stopped — but a collapse carries an obligation the
+machine cannot state, namely that every concretization resolves to the same
+terminal in the implementation. That is pinned in Go
+(`TestAbruptEndResolves1006AtEveryTruncationPoint`, `ws/protocol_test.go`), and
+`isTransportEnd` is the single place where the two shapes become one status.
+
 ### Transitions (check order per frame)
 
 Within a single frame the receiver checks, in order: (1) header rules —

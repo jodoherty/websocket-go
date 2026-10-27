@@ -1010,3 +1010,46 @@ func echoServer(t *testing.T) *httptest.Server {
 
 	return srv
 }
+
+// TestAbruptEndResolves1006AtEveryTruncationPoint pins RFC 6455 §7.1.5: a
+// connection that ends without receiving a Close frame closed abnormally,
+// whatever the shape of the end. The peer's bytes can stop at a read boundary
+// (io.EOF) or part-way through a header, a length field, or a payload
+// (io.ErrUnexpectedEOF from io.ReadFull), and the mid-frame shapes are what a
+// dropped network actually produces — reporting only the boundary shape as
+// status 1006 left the common drop as a bare I/O error with no close code.
+func TestAbruptEndResolves1006AtEveryTruncationPoint(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		wire     []byte
+		isClient bool
+	}{
+		{"no-bytes-at-all", nil, true},
+		{"mid-header", []byte{0x81}, true},
+		{"header-only", []byte{0x81, 0x05}, true},
+		{"mid-payload", []byte{0x81, 0x05, 'h', 'i'}, true},
+		// The masked shapes need isClient=false: a masked frame is illegal
+		// from a server, and that check fires at the header, before the
+		// truncation inside the mask key or the extended length is reached.
+		{"mid-mask-key", []byte{0x81, 0x85, 0x37, 0xfa}, false},
+		{"mid-extended-length", []byte{0x81, 0xff, 0, 0, 0, 0}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newTestConn(tc.wire, tc.isClient).ReadMessage()
+			if err == nil {
+				t.Fatal("ReadMessage() = nil, want the abnormal-close terminal")
+			}
+			if errors.Is(err, io.EOF) {
+				t.Fatalf("ReadMessage() = %v: an abrupt end must never read as the clean-close signal", err)
+			}
+			code, _, ok := CloseCode(err)
+			if !ok || code != StatusAbnormalClosure {
+				t.Fatalf("CloseCode(%v) = (%d, %v), want (%d, true): §7.1.5 makes every end "+
+					"without a Close frame an abnormal closure", err, code, ok, StatusAbnormalClosure)
+			}
+		})
+	}
+}

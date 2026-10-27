@@ -32,6 +32,7 @@ func mutations() []mutation {
 		originMutations(),
 		compressionNegotiationMutations(),
 		optionMutations(),
+		abruptEndMutations(),
 	} {
 		all = append(all, section...)
 	}
@@ -370,6 +371,23 @@ func closeStateMutations() []mutation {
 			Replacement: "if c.state.Load() == stClosed {\n\t\t// stOpen -> stClosed (a protocol failure, a transport EOF) or",
 			Invariant: "finish must record the terminal state; skipping the store leaves " +
 				"a torn state (error recorded, connection open)",
+		},
+	}
+}
+
+// abruptEndMutations covers RawConn.isTransportEnd: RFC 6455 §7.1.5 makes every
+// end without a Close frame an abnormal closure, whether the peer's bytes stop at
+// a read boundary or part-way through a frame — the mid-frame shape is what a
+// dropped network actually produces, and it must still carry a status.
+func abruptEndMutations() []mutation {
+	return []mutation{
+		{
+			Name:        "abrupt-end-midframe-drop",
+			Pattern:     "return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)",
+			Replacement: "return errors.Is(err, io.EOF)",
+			Invariant: "RFC 6455 §7.1.5: losing the transport is an abnormal closure whether the peer's " +
+				"bytes stop at a read boundary or part-way through a frame; dropping the second disjunct " +
+				"reports the ordinary network drop as a bare I/O error carrying no close status",
 		},
 	}
 }

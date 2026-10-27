@@ -724,3 +724,85 @@ func TestMCDCStreamDeadlines(t *testing.T) {
 		}
 	})
 }
+
+// transportErrConn is a transport whose reads fail *inside* a live transport —
+// an I/O error rather than an end of the stream — which is the (F,F) vector of
+// the transport-end decision.
+type transportErrConn struct{ err error }
+
+func (c transportErrConn) Read(_ []byte) (int, error)  { return 0, c.err }
+func (c transportErrConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c transportErrConn) Close() error                { return nil }
+func (c transportErrConn) LocalAddr() net.Addr         { return fakeAddr{} }
+func (c transportErrConn) RemoteAddr() net.Addr        { return fakeAddr{} }
+func (c transportErrConn) SetDeadline(time.Time) error { return nil }
+func (c transportErrConn) SetReadDeadline(time.Time) error {
+	return nil
+}
+func (c transportErrConn) SetWriteDeadline(time.Time) error { return nil }
+
+// pongConn serves a scripted read side and can fail every write, so the
+// automatic pong's success and both of its failure shapes are reachable.
+type pongConn struct {
+	fakeConn
+
+	writeErr error
+}
+
+func (c *pongConn) Write(p []byte) (int, error) {
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
+
+	return c.fakeConn.Write(p)
+}
+
+// TestMCDCTransportEnd traces
+// "errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)" in
+// isTransportEnd: which abrupt ends resolve to status 1006.
+func TestMCDCTransportEnd(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("simulated reset on a live transport")
+
+	liveErr := func() error {
+		t.Helper()
+		conn := transportErrConn{err: boom}
+
+		_, err := newRawConn(conn, conn, true, 1<<20, 0, 0).ReadEvent()
+
+		return err
+	}
+
+	t.Run("eof", func(t *testing.T) {
+		t.Parallel()
+		// (EOF=T, unexpected=F) flips to (F,F) as an I/O error on a transport
+		// that is still up: the bytes stopping at a read boundary become 1006,
+		// the failure inside a live transport stays itself.
+		_, _, eofErr := newTestConn(nil, true).ReadMessage()
+		code, _, ok := CloseCode(eofErr)
+		if !ok || code != StatusAbnormalClosure {
+			t.Fatalf("boundary EOF: CloseCode(%v) = (%d, %v), want (1006, true)", eofErr, code, ok)
+		}
+		live := liveErr()
+		if !errors.Is(live, boom) {
+			t.Fatalf("live-transport failure = %v, want %v (not a transport end)", live, boom)
+		}
+	})
+
+	t.Run("unexpected-eof", func(t *testing.T) {
+		t.Parallel()
+		// (EOF=F, unexpected=T) flips to (F,F): bytes that stop part-way
+		// through a frame are 1006 too — no Close frame was received — while a
+		// live-transport failure is not.
+		_, _, midErr := newTestConn([]byte{0x81, 0x05, 'h'}, true).ReadMessage()
+		code, _, ok := CloseCode(midErr)
+		if !ok || code != StatusAbnormalClosure {
+			t.Fatalf("mid-frame EOF: CloseCode(%v) = (%d, %v), want (1006, true): §7.1.5 "+
+				"turns on the missing Close frame, not on where the bytes stopped", midErr, code, ok)
+		}
+		live := liveErr()
+		if !errors.Is(live, boom) {
+			t.Fatalf("live-transport failure = %v, want %v", live, boom)
+		}
+	})
+}

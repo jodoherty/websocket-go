@@ -26,6 +26,7 @@ const (
 	testMCDCHandleCloseCode     = "TestMCDCHandleCloseCode"
 	testMCDCRawWriteFrame       = "TestMCDCRawWriteFrame"
 	testMCDCTruncateReason      = "TestMCDCTruncateReason"
+	testMCDCTransportEnd        = "TestMCDCTransportEnd"
 	testMCDCStreamDeadlines     = "TestMCDCStreamDeadlines"
 	testMCDCDeflateRSV          = "TestMCDCDeflateRSV"
 	testMCDCDeflateControl      = "TestMCDCDeflateControl"
@@ -325,6 +326,22 @@ func closeTraces() []decisionTrace {
 				// 1004 (must not be set on the wire) fails with 1002 and is
 				// not echoed; 1000 closes normally.
 				{2, []bool{true, true, true}, []bool{true, true, false}, testMCDCCloseCode, "forbidden"},
+			},
+		},
+		// ws.go (isTransportEnd): errors.Is(err, io.EOF) ||
+		// errors.Is(err, io.ErrUnexpectedEOF) — which abrupt ends are "the
+		// transport ended without a Close frame" and therefore resolve to
+		// status 1006 (RFC 6455 §7.1.5).
+		{
+			expr:       "errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)",
+			conditions: []string{"errors.Is(err, io.EOF)", "errors.Is(err, io.ErrUnexpectedEOF)"},
+			pairs: []pairTrace{
+				// Bytes stopping at a read boundary resolve to 1006; an I/O
+				// error on a transport that is still up stays itself.
+				{0, []bool{true, false}, []bool{false, false}, testMCDCTransportEnd, "eof"},
+				// Bytes stopping mid-frame resolve to 1006 too; the same
+				// live-transport error does not.
+				{1, []bool{false, true}, []bool{false, false}, testMCDCTransportEnd, "unexpected-eof"},
 			},
 		},
 	}
