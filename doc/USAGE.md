@@ -664,8 +664,10 @@ target set the RFC leaves open.
   and it is the price of the one-allocation-per-message invariant
   (`doc/CONFIDENCE.md`); the alternatives (grow the buffer with the bytes
   received, or refuse a frame whose bytes arrive too slowly) each cost
-  something else. Measured, not yet an accepted containment envelope — see
-  `model/cost/README.md`.
+  something else. Measured and gated as `ENV:declared-length-alloc`
+  (`make cost`, `model/cost/README.md`): the buffer is exactly the declared
+  length, and a declaration past the limit allocates nothing because the check
+  runs first.
 - **Per-connection scratch grows and never shrinks.** A connection that once
   handled a 16 MiB compressed message keeps its inflate buffer for the
   connection's lifetime. That is Go's capacity retention, not a leak: closing

@@ -50,7 +50,7 @@ Until that layer exists, an envelope whose worst case is only argued and never
 swept is a candidate, not an accepted entry — which is why the candidates below
 are outside the ledger.
 
-One envelope is accepted:
+Two envelopes are accepted:
 
 - `ENV:inflate-probe-work` — the final-block boundary search asks the decoder
   whether a candidate prefix ends in a final block, and decoding is the only
@@ -61,6 +61,19 @@ One envelope is accepted:
   the work stopped tracking the peer's payload. The acceptance half of the
   witness pins that capping decides nothing: a probe's output is a prefix of the
   message's output, so a message inside the limit never needs a probe past it.
+- `ENV:declared-length-alloc` — the payload buffer is sized from the frame's
+  *declared* length before a single payload byte arrives, which is what buys one
+  allocation per message instead of one per read call. The peer chooses that
+  size; `maxMessageSize` is chosen here and is checked before the buffer exists.
+  `ws/cost_test.go` reads the frame header and then blocks, recording the largest
+  slice the codec was ever asked to fill: 1048576 B for a frame declaring 1 MiB
+  with nothing delivered, and **0** for a frame declaring `maxMessageSize+1` —
+  the cap runs before the allocation, so the per-connection worst case is exactly
+  the limit this side configured. What is accepted is the swap (an up-front
+  bounded buffer instead of incremental growth that would allocate repeatedly and
+  delay the failure), together with the exposure it leaves: declared length times
+  the connections a peer holds open mid-frame, which is bounded by accept rate
+  and connection limits the deployment owns.
 
 `make cost` runs the tests the ledger names (the pattern comes from
 `cmd/modelgate -run-pattern`), and `cmd/modelgate` fails the run if a witness
@@ -69,12 +82,10 @@ names a test that does not exist.
 Candidate envelopes, measured by hand and **not yet accepted** — each needs a
 deterministic counter before it can enter the ledger:
 
-- **allocation against bytes received**: a masked 64-bit header declares a size
-  before any payload arrives, and the payload buffer is sized from the
-  declaration. Observed: 100 stalled connections declaring 16 MiB grew the heap
-  by 1603 MiB (~16.03 MiB each), released when the connections closed. Bounded
-  per connection by `maxMessageSize`; the envelope question is whether
-  `maxMessageSize x open connections` is the intended contract or an accident.
+(Allocation against bytes received used to be a candidate: it is the
+`ENV:declared-length-alloc` envelope above. The process-level figure that
+motivated it stays useful — 100 stalled connections declaring 16 MiB grew the
+heap by 1603 MiB, released when the connections closed.)
 - **retained scratch**: after one 16 MiB compressed message the per-connection
   inflate buffer keeps `cap=16384 KiB` for the life of the connection. Observed
   by measurement; the Go runtime's capacity policy is what actually decides

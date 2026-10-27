@@ -9,5 +9,16 @@
     ],
     "witness": "ws/cost_test.go (zerosStream builds a complete stream inflating to 1 MiB / 16 MiB / 64 MiB at a 64 KiB limit)",
     "reason": "Locating a final-block boundary means asking the decoder whether a candidate prefix ends in a final block, and decoding is the only oracle for that question — so the probe's cost is an output-side quantity the peer chooses, while the counterparty's size limit is the number this connection agreed to. The contract is that no per-message work exceeds the cost of reaching the size bound once per probe. probeGuard implements the cap; the acceptance half of the witness pins that capping decides nothing the unbounded probe would decide differently, because a probe's output is a prefix of the message's output. Measured, not argued: the counter counts bytes the probe actually inflated."
+  },
+  {
+    "id": "ENV:declared-length-alloc",
+    "envelope": "payload_alloc(frame) == declared_len <= maxMessageSize; process exposure == declared_len x connections_held_mid_frame",
+    "measured": "the largest slice the codec is ever asked to fill, from a reader that serves the frame header and then blocks: 1048576 bytes for a frame declaring 1 MiB with zero payload bytes delivered (the buffer exists, the payload does not), and 0 for a frame declaring maxMessageSize+1 (the cap is applied before the allocation) — ws/cost_test.go asserts both",
+    "tests": [
+      "TestPayloadBufferIsTheDeclaredLengthBeforeAnyByteArrives",
+      "TestOverLimitDeclarationAllocatesNoPayloadBuffer"
+    ],
+    "witness": "ws/cost_test.go (stalledPayload records the length of the buffer it was handed; headerDeclaring writes the frame header that declares it)",
+    "reason": "The payload buffer is sized from the peer's declared length before the payload arrives, and that up-front sizing is what buys one allocation per message instead of one per read call. The peer therefore picks the size of the buffer, up to the cap this side configures, and the cap is checked before a byte is committed — so the per-connection worst case is maxMessageSize and nothing more. What is accepted is the swap: a bounded buffer that exists early in place of incremental growth that would allocate repeatedly and delay the failure. The exposure that remains, declared_len per stalled connection times however many connections a peer holds open mid-frame, is bounded by accept rate and connection limits the deployment owns rather than by this library. The 100-stalled-connections figure recorded in doc/USAGE.md (16 MiB declared each, +1603 MiB heap, released when the connections closed) is the process-level measurement of the same envelope."
   }
 ]

@@ -100,7 +100,8 @@ Rules, enforced by `make model-hygiene` (`cmd/modelgate`):
   test suite and cross-check all three artifacts; new bound comparisons and
   deleted guards get mutants there, exactly as protocol invariants do.
 
-`model/cost/` has one accepted envelope (the boundary probe's inflate work) and
+`model/cost/` has two accepted envelopes (the boundary probe's inflate
+work, the declared-length payload buffer) and
 is in `make gate`; `model/live/` is still a scaffold — a ledger of assumptions
 with no properties, so its target prints `SKIPPED` until it can fail. The one deliberately outside all three artifacts: Go runtime behaviour
 (`bytes.Buffer` capacity growth, mallocgc size classes, GC timing), which is

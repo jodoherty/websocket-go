@@ -166,12 +166,16 @@ hand-written editing.)
     `go test` functions that measure it; the target runs exactly that list, and
     `cmd/modelgate` fails the run if a listed test has been renamed or deleted
     (otherwise `go test -run` matches nothing and calls that success). Current
-    state: **1 envelope** — the permessage-deflate final-block boundary probe
-    inflates at most the message-size bound per probe, measured identical
-    (98,304 bytes at a 64 KiB limit) for wires standing for 1 MiB, 16 MiB and
-    64 MiB of payload, and killed by a mutant that removes the cap. Its authority
-    is the declared contract plus the deterministic measurement, never an RFC
-    citation: that separation of artifacts is `doc/MODEL-HYGIENE.md`.
+    state: **2 envelopes**. `ENV:inflate-probe-work`: the permessage-deflate
+    final-block boundary probe inflates at most the message-size bound per probe,
+    measured identical (98,304 bytes at a 64 KiB limit) for wires standing for
+    1 MiB, 16 MiB and 64 MiB of payload, and killed by a mutant that removes the
+    cap. `ENV:declared-length-alloc`: a frame's payload buffer is exactly the
+    length the peer declared — measured as the largest buffer the codec is ever
+    asked to fill with zero payload bytes delivered (1 MiB declared, 1 MiB
+    handed) — and an over-limit declaration hands the reader nothing at all, so
+    the cap is applied before the allocation. The authority here is the declared
+    contract plus the deterministic measurement, never an RFC citation: that separation of artifacts is `doc/MODEL-HYGIENE.md`.
 
 A note on `synctest`: we use it exactly where it fits, and nowhere else.
 The keepalive read loop is timing logic — probe at the boundary, kill on

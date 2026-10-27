@@ -4060,7 +4060,8 @@ func (fc *frameCodec) checkRSV() error {
 // mid-frame — bounded per connection by this library, and bounded per process by
 // the accept rate and connection limits the deployment owns. Measured: 100 stalled
 // connections each declaring 16 MiB grew the heap by 1603 MiB (~16.03 MiB each),
-// released when the connections closed (model/cost/README.md, candidate envelope).
+// released when the connections closed — the accepted envelope ENV:declared-length-alloc,
+// measured by make cost (model/cost/README.md).
 func (fc *frameCodec) readFramePayload(size int64, masked bool) ([]byte, error) {
 	if masked {
 		n, err := io.ReadFull(fc.br, fc.mask[:])

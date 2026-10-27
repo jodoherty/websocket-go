@@ -3,8 +3,12 @@ package ws
 import (
 	"bytes"
 	"compress/flate"
+	"encoding/binary"
 	"errors"
+	"io"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Containment evidence: the deterministic counters behind the envelopes in
@@ -184,4 +188,114 @@ func TestProbeCapRejectsOnlyPastTheLimit(t *testing.T) {
 			t.Fatalf("probe work %d B over budget %d B", work, probeBudget(len(wire), limit))
 		}
 	})
+}
+
+// stalledPayload serves a fixed prefix — a complete frame header — and then
+// blocks, recording the largest slice it was ever asked to fill. That record is
+// the containment witness for the payload buffer: a decoder that asks for
+// declared_len bytes before a single payload byte arrives holds declared_len per
+// stalled frame, which is the quantity the peer chooses.
+type stalledPayload struct {
+	prefix  []byte
+	handed  atomic.Int64
+	release chan struct{}
+}
+
+func (r *stalledPayload) Read(p []byte) (int, error) {
+	if len(r.prefix) > 0 {
+		n := copy(p, r.prefix)
+		r.prefix = r.prefix[n:]
+
+		return n, nil
+	}
+
+	for {
+		seen := r.handed.Load()
+		if int64(len(p)) <= seen || r.handed.CompareAndSwap(seen, int64(len(p))) {
+			break
+		}
+	}
+
+	<-r.release
+
+	return 0, io.EOF
+}
+
+// headerDeclaring is the header of an unmasked binary frame declaring size
+// bytes. The codec here is the client side, which reads unmasked server frames,
+// so the header is the whole prefix before the payload.
+func headerDeclaring(size uint64) []byte {
+	return binary.BigEndian.AppendUint64([]byte{
+		0x82, 0x7f, // FIN + binary, mask bit clear (server-to-client), 64-bit length
+	}, size)
+}
+
+// TestPayloadBufferIsTheDeclaredLengthBeforeAnyByteArrives pins the first half
+// of the ENV:declared-length-alloc envelope: the payload buffer is exactly what
+// the frame declared, and it exists before any of the payload has arrived. That
+// up-front sizing is what buys one allocation per message — the cost is that the
+// peer, not this library, picks the size of the buffer.
+func TestPayloadBufferIsTheDeclaredLengthBeforeAnyByteArrives(t *testing.T) {
+	t.Parallel()
+
+	const declared = 1 << 20
+
+	stall := &stalledPayload{prefix: headerDeclaring(declared), release: make(chan struct{})}
+	raw := newRawConn(&fakeConn{}, stall, true, declared*4, 0, 0)
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := raw.fc.readFrame()
+		done <- err
+	}()
+
+	handed, waited := int64(0), time.Now().Add(2*time.Second)
+	for time.Now().Before(waited) {
+		if handed = stall.handed.Load(); handed > 0 {
+			break
+		}
+
+		time.Sleep(time.Millisecond)
+	}
+
+	if handed != declared {
+		t.Fatalf("codec asked to fill %d bytes for a frame declaring %d (0 means it never asked)",
+			handed, declared)
+	}
+
+	close(stall.release)
+
+	// Releasing the stall ends the transport with nothing delivered, so the frame
+	// fails as a truncated read: the buffer was allocated, the payload never came.
+	frameErr := <-done
+	if !errors.Is(frameErr, io.EOF) {
+		t.Fatalf("readFrame after releasing the stalled payload: err = %v, want a read EOF", frameErr)
+	}
+}
+
+// TestOverLimitDeclarationAllocatesNoPayloadBuffer pins the second half of
+// ENV:declared-length-alloc: the size check runs before the buffer exists, so a
+// declaration past maxMessageSize is rejected without materializing anything.
+// The exposure is therefore capped per connection at the limit this side
+// configured, however large the peer's declarations get.
+func TestOverLimitDeclarationAllocatesNoPayloadBuffer(t *testing.T) {
+	t.Parallel()
+
+	const limit = 1 << 20
+
+	stall := &stalledPayload{prefix: headerDeclaring(limit + 1), release: make(chan struct{})}
+	defer close(stall.release)
+
+	raw := newRawConn(&fakeConn{}, stall, true, limit, 0, 0)
+
+	_, readErr := raw.fc.readFrame()
+	if !errors.Is(readErr, errProtocol) {
+		t.Fatalf("readFrame(declared %d, limit %d) err = %v, want errProtocol",
+			limit+1, limit, readErr)
+	}
+
+	if handed := stall.handed.Load(); handed != 0 {
+		t.Fatalf("the size check let the codec ask for a %d byte payload buffer", handed)
+	}
 }
