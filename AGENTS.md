@@ -40,20 +40,53 @@ Rules that preserve it:
 If a change genuinely requires a second file, stop and discuss it — the
 single-file property is the project's central design commitment.
 
-## The three-artifact invariant (second only to the drop-in property)
+## Priority ordering
 
-Modeling is split into three verification artifacts, each with its own
+Every judgment call in this repository resolves in this order:
+
+1. **Compatibility** — third-party implementations (browsers, Node `ws`, Python,
+   Java, .NET, the proxies in front of them) can transact with us in both
+   directions. Defined by observed peers, never by aspiration: `doc/COMPATIBILITY.md`.
+2. **Security** — a malicious peer cannot exhaust us, confuse our state, or get
+   us to accept something semantically wrong.
+3. **Safety** — a non-malicious world (flaky network, slow peer, restart, clock
+   jump) never wedges, leaks, or silently loses data.
+4. **Strict RFC compliance** — what the specification text mandates or permits.
+5. **Efficiency** — CPU, allocations, bytes held. Still important; last.
+
+So an efficiency argument alone may never justify accepting or rejecting wire
+(5 loses to 1–3 by construction), a compat observation may justify *tolerating* a
+non-conforming shape but never *emitting* one, and security or safety may deviate
+from the strict reading (resolving every abrupt end to 1006 is a safety choice,
+not a spec reading). Every such deviation is declared, attributed and evidenced in
+`model/impl/DIFFERENCES.json` — see the invariant below. Compatibility means
+third-party peers only: **nothing is owed to pre-1.0 versions of this library**.
+
+## The verification-artifact invariant (second only to the drop-in property)
+
+Modeling is split into four verification artifacts, each with its own
 authority, its own evidence relation, and its own ledger. They never merge,
 and none borrows another's authority. Full rationale: `doc/MODEL-HYGIENE.md`.
 
 | artifact | directory | answers | authority | one trace can refute it |
 |---|---|---|---|---|
-| **RFC correctness** | `model/gen/` | do we conform to RFC 6455 / 7692 / 1951 / 3629? | the RFC text, cited per transition | yes |
+| **RFC-strict model (M_R)** | `model/gen/` | what does RFC 6455 / 7692 / 1951 / 3629 say, read literally? | the RFC text, cited per transition | yes |
+| **Implementation model (M_I)** | `model/impl/` | what does *this library* do, exactly, and where does it differ from M_R? | M_R plus the attributed differences in `DIFFERENCES.json` | yes |
 | **Containment** | `model/cost/` | what can a peer make us spend? | declared envelope + deterministic measurement | yes |
 | **Termination** | `model/live/` | does it always finish, and given what? | proof under named assumptions | no |
 
-`model/gen/` is the authoritative artifact and it is **standalone**: it is
-checked, regenerated, and audited with the other two directories deleted.
+`model/gen/` is the **measure**: a literal reading of the specification, which may
+never be edited to match the code, only re-read against the RFC. `model/impl/` is
+the **conformance target** — M_R with the differences in `DIFFERENCES.json`
+applied, over the same states and alphabet — and the implementation must match it
+*exactly*, with no allowlist: zero warnings is the requirement, not the aspiration.
+The differences are the strictness axes: `WithStrictness(RFC)` will mean "behave
+like M_R" for every `pinned: false` id, and `pinned: true` marks the departures
+that security or safety requires in both modes. M_I is deliberately derived from
+M_R (`model/impl/` imports `model/gen/` read-only) so that a divergence is a
+declared, reviewable thing rather than a second opinion. `model/gen/` is
+**standalone**: it is checked, regenerated, and audited with the other three
+directories deleted.
 
 Rules, enforced by `make model-hygiene` (`cmd/modelgate`):
 
@@ -178,7 +211,9 @@ make mcdc        # MC/DC audit: every compound decision traced to a test
 make cost        # containment: run the Go witnesses model/cost/LEDGER.json names
                 # (modelgate resolves the pattern; a witness test that vanished
                 # fails the target rather than matching nothing)
-make model-hygiene # three-artifact hygiene: the RFC machines stay standalone;
+make model-hygiene # verification-artifact hygiene: the RFC machines stay
+                # standalone; ledgers stay in their own vocabulary; the M_I
+                # difference table stays attributed, evidenced and uniquely named;
                 # ledgers keep their vocabularies (cmd/modelgate, static, the
                 # cheapest target in the set)
 make model       # frame-reassembly machine: model properties + trace fidelity
@@ -447,7 +482,7 @@ cmd/branchcov/  branch-coverage tool: derives per-branch outcomes from a
 cmd/mcdc/       MC/DC audit: enumerates every compound decision, computes
                 the required independence pairs from the boolean structure,
                 and verifies each is traced to an existing test subtest
-cmd/modelgate/  three-artifact hygiene (doc/MODEL-HYGIENE.md): dependency
+cmd/modelgate/  verification-artifact hygiene (doc/MODEL-HYGIENE.md): dependency
                 direction between the artifacts, RFC-ledger vs containment-
                 ledger vocabularies, the assumption ledger's schema, and the
                 RFC machines' frame-alphabet baseline (AXES.json + axis
@@ -476,10 +511,14 @@ doc/DEFLATE-STREAM.md the DEFLATE stream machine: part 1 -- the RFC 7692
                     the byte-granular streaming state machine (13
                     phases, content-agnostic), the Q1-Q5 self-checks,
                     the coarse nuXmv cross-check, the frame traces
-doc/MODEL-HYGIENE.md the three-artifact invariant: why RFC correctness,
-                    containment, and termination are separate artifacts; the
-                    rules cmd/modelgate enforces; the ledger schemas and the
-                    A-series assumptions
+doc/COMPATIBILITY.md what "compatible" means: third-party peers and versions,
+                    promised versus best-effort, inbound tolerance versus
+                    outbound conformance, and the evidence a compat claim needs
+doc/MODEL-HYGIENE.md the verification-artifact invariant: why the RFC-strict
+                    model, the implementation model, containment, and
+                    termination are separate artifacts; the rules
+                    cmd/modelgate enforces; the ledger and difference-table
+                    schemas and the A-series assumptions
 doc/STATES.md     the frame-reassembly state machine: the RFC 6455
                     transformation, the shared RFC 3629 boundary machine
                     (P6 projection), trace
@@ -498,6 +537,14 @@ doc/DEFLATE-MACHINE.md the RSV1 / compressed-message state machine: RFC 7692
                 h3/             separate module: a real quic-go HTTP/3 extended-
                                 CONNECT (RFC 9220) round-trip over SessionOnStream
                                 (make e2e-h3)
+model/impl/     the implementation model M_I (doc/MODEL-HYGIENE.md): model/gen/
+                plus DIFFERENCES.json — every departure from the RFC-strict
+                reading, each with a driver (compat | security | safety), a
+                `pinned` flag (strict mode may not remove it), a `status`
+                (active | pending), and `observed:` evidence when the driver is
+                compat (compatibility means third-party peers, not older
+                versions of this library). cmd/modelgate validates the table;
+                the machine-level sweep (make impl-model) is pending
 model/cost/     the containment artifact (doc/MODEL-HYGIENE.md): the accounting
                 layer over declared/received bytes, retained scratch, and
                 inflate work; LEDGER.json of accepted envelopes, each naming the
@@ -650,17 +697,21 @@ Tags annotate finished work and HEAD is always usable; there is no CHANGELOG.
 The annotated tag message is the record — write the peer-observable delta
 there, not in a changelog file (`git tag -n20 v0.9.0` shows the pattern).
 
-- A **major** bump is reserved for changes that force an application or a wire
-  peer to change: removed or renamed exported symbols, changed signatures, a
-  raised Go toolchain floor, or a **new default that rejects wire the previous
-  release accepted**.
-- **Wire-conformance fixes ship in minors**, even peer-observable ones. `/vN`
-  gives an application two Go APIs, not two wire behaviors: a peer sees whatever
-  the deployed binary does, so holding a conformance fix back to a major
-  protects nobody. v0.8.0, v0.9.0 and v0.11.0 all changed what a peer observes.
-- Leniency the RFCs allow to be dropped is a **feature, not a default**: add it
-  as an option, default off, and let the default flip be the major (the
-  strict-compression candidate in `doc/MODEL-HYGIENE.md` works this way).
+- A **major** bump is reserved for changes that force an **application's Go code**
+  to change: removed or renamed exported symbols, changed signatures, or a raised
+  toolchain floor. Those are the changes a compiler cannot paper over.
+- **Nothing is owed to pre-1.0 versions of this library.** Compatibility means
+  third-party peers (`doc/COMPATIBILITY.md`), not our own history, so a wire
+  posture may tighten in a **minor** whenever compatibility, security, or safety
+  justifies it — and it must be *declared*: name the `DIFF:` id (or the deleted
+  ledger entry) in the annotated tag. A `pending` difference is the record that a
+  tightening is decided but not yet shipped.
+- A tightening that would break a **promised** peer row is the exception: that is
+  a compatibility regression under priority 1, so it needs either a generous bound
+  (conforming traffic cannot reach it) or an option, not a version number.
+- Leniency we plan to withdraw is a **feature**: add the strict behavior as an
+  option, default off, and let the default flip follow the rule above rather than
+  waiting for a major nobody is owed.
 - **A deleted ledger entry is the sharpest release note there is.** A divergence
   the models no longer have to excuse was fixed; name the deleted IDs in the tag
   message (v0.11.0 deleted `MAY:decompress-close-omitted` and

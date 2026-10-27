@@ -1,0 +1,165 @@
+[
+  {
+    "id": "DIFF:deflate-stream-incomplete",
+    "title": "Accept a compressed stream with no final block",
+    "driver": "compat",
+    "pinned": false,
+    "status": "active",
+    "rfc": "A DEFLATE stream ends in a block flagged BFINAL (RFC 1951 3.2.3); RFC 7692 7.2.1 describes a compressed message as a complete stream, so a stream that never reaches a final block is not the described shape.",
+    "impl": "Delivered anyway: the accumulated bytes are decoded and the message is handed to the application, with the completion tail synthesised (deflateTailBytes) so the strict decoder can finish. The RFC-strict model treats it as a decompression failure.",
+    "observed": [],
+    "needsObservation": true,
+    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json; the third-party peer and version must be cited there before this entry stops being needs_observation. Strict mode refuses it."
+  },
+  {
+    "id": "DIFF:deflate-padding-nonzero",
+    "title": "Accept non-zero padding bits in the last block",
+    "driver": "compat",
+    "pinned": false,
+    "status": "active",
+    "rfc": "RFC 1951 3.2.4 leaves the bits after the final code of a block unconstrained, so nothing is mandated; the strict model still names the canonical shape and calls a deviation malformed.",
+    "impl": "Padding bits are ignored when the codes around them decode; the message is delivered.",
+    "observed": [],
+    "needsObservation": true,
+    "notes": "One of the accepted MAY leniencies in ws/testdata/deflstream/NOTES.json. Strict mode refuses it."
+  },
+  {
+    "id": "DIFF:deflate-tail-missing",
+    "title": "Accept a missing or odd 0x00 0x01 completion tail",
+    "driver": "compat",
+    "pinned": false,
+    "status": "active",
+    "rfc": "RFC 7692 7.2.2 prescribes the empty stored block (00 00 ff ff) as the tail that flushes a context-takeover stream at a message boundary; a payload without it is not what the section describes.",
+    "impl": "Decodes without the tail, and accepts a tail that is not the prescribed octet pair. doc/CONFIDENCE.md records that interop forced this choice.",
+    "observed": [],
+    "needsObservation": true,
+    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json; cite the peer and version, or move this to strict-only acceptance. Strict mode refuses it."
+  },
+  {
+    "id": "DIFF:deflate-odd-shapes",
+    "title": "Accept the five odd DEFLATE shapes the stream machine can produce",
+    "driver": "compat",
+    "pinned": false,
+    "status": "active",
+    "rfc": "RFC 1951 and RFC 7692 between them name the conforming shapes; the five below are decodable but not conforming, and RFC 7692 6.2 names no behavior for any decompression failure at all.",
+    "impl": "All five decode and deliver their payload rather than failing the connection.",
+    "observed": [
+      "ws/testdata/deflstate/NOTES.json (the five accepted MAY:deflate-accept shape IDs)"
+    ],
+    "needsObservation": false,
+    "notes": "The strict mode axis CompressionShapes. The per-shape witnesses are the deflstate traces named in that ledger."
+  },
+  {
+    "id": "DIFF:http10-upgrade",
+    "title": "Accept an HTTP/1.0 Upgrade request",
+    "driver": "compat",
+    "pinned": false,
+    "status": "active",
+    "rfc": "RFC 6455 4.2.2 opens with the request-line grammar of HTTP/1.1 and the client is required to send 1.1; a 1.0 request line is outside the described handshake.",
+    "impl": "Accepted: Upgrade does not check ProtoMajor, so a 1.0 client completes the handshake.",
+    "observed": [],
+    "needsObservation": true,
+    "notes": "Legacy proxies are the reason to keep this. Strict mode requires 1.1; a deployment that needs the old behaviour opts in rather than everyone paying for it."
+  },
+  {
+    "id": "DIFF:extension-offer-rejected",
+    "title": "Fail the handshake on an unknown extension offer",
+    "driver": "compat",
+    "pinned": false,
+    "status": "pending",
+    "rfc": "RFC 6455 4.2.2 completes the handshake without any extension header when the server applies none, and 9.1 puts the verification of what was accepted on the client; ignoring an extension the server does not implement is the specified behavior.",
+    "impl": "Today an offer naming an extension this library does not implement fails the handshake. The approved posture is to ignore it and complete with no extension header, so a client offering a private extension can transact.",
+    "observed": [],
+    "needsObservation": true,
+    "notes": "Approved widening, not yet implemented: the change, its tests and mutants are the next commit. Strict mode keeps the refusal, which is what the code does today. The case is primarily RFC-directed permissiveness, so the observation this entry still needs is a matrix row showing a real client offering an extension this library does not implement; if the peer corpus turns out to contain none, the refusal stays the default and this entry closes as strict-only. doc/USAGE.md carries the deviation note until the code lands."
+  },
+  {
+    "id": "DIFF:abrupt-end-1006",
+    "title": "Resolve every abrupt end to 1006, mid-frame included",
+    "driver": "safety",
+    "pinned": true,
+    "status": "active",
+    "rfc": "RFC 6455 7.1.5 resolves a connection that closes \"without having received a Close frame\" to 1006 and says nothing about where the read stopped; the RFC-strict machine models eof as one abstract class standing for several concretizations.",
+    "impl": "io.EOF and io.ErrUnexpectedEOF are both abrupt ends, so a transport that dies mid-header, mid-mask-key or mid-payload resolves to 1006 rather than surfacing a read error with no close code.",
+    "observed": [
+      "ws/protocol_test.go:TestAbruptEndResolves1006AtEveryTruncationPoint",
+      "ws/branchgaps_test.go:TestReadFrameTruncatedHeader"
+    ],
+    "needsObservation": false,
+    "notes": "Pinned: an application that sees a truncated read should get the same abnormal-close answer it gets from a clean socket close. Strict mode does not change it."
+  },
+  {
+    "id": "DIFF:closing-control-writes",
+    "title": "Answer pings and send pongs while the closing handshake is in flight",
+    "driver": "safety",
+    "pinned": true,
+    "status": "active",
+    "rfc": "RFC 6455 5.5.1 forbids further data frames after a Close has been sent and 5.5.2 still owes a Pong until a Close is received; the close-handshake machine's CLOSING alphabet carries close bodies only, so a peer ping or data frame during CLOSING is outside its inputs.",
+    "impl": "stClosing accepts OpPing and OpPong and refuses data frames (RawConn.writable), so a ping arriving after our Close is answered and the peer's close code survives instead of being clobbered.",
+    "observed": [
+      "ws/closeframe_test.go:TestPingAfterShutdownKeepsThePeersCloseCode",
+      "ws/closeframe_test.go:TestClosingWritesControlFramesOnly"
+    ],
+    "needsObservation": false,
+    "notes": "Pinned for both reasons: safety (losing the peer's code hides the reason a session ended) and the RFC text. Extending the close machine's CLOSING alphabet with ping/data/pong inputs retires the model-side gap, not the difference."
+  },
+  {
+    "id": "DIFF:size-code-split",
+    "title": "Declared-size and expanded-size violations answer different codes",
+    "driver": "compat",
+    "pinned": true,
+    "status": "active",
+    "rfc": "RFC 6455 7.4 leaves a size violation between 1002 (Protocol Error) and 1009 (Message Too Big); the models carry the target set {1002, 1009} for the expanded case.",
+    "impl": "A frame whose declared length exceeds maxMessageSize answers 1002, because its framing under 5.2 is what broke; a payload that overflows the limit only once expanded answers 1009, because its framing was fine and the message is merely large.",
+    "observed": [
+      "ws/deflate_test.go:TestDecompressionFailureAnswersWithCloseFrame"
+    ],
+    "needsObservation": false,
+    "notes": "Pinned: 1009 is what peers and their users expect for an oversized message, and 1002 for a frame that cannot be read at all. The split is the more RFC-correct choice, so strict mode keeps it."
+  },
+  {
+    "id": "DIFF:payload-alloc-declared",
+    "title": "The payload buffer is sized from the declared length",
+    "driver": "safety",
+    "pinned": true,
+    "status": "active",
+    "rfc": "The specification bounds no message size at all (5.1 only describes the length field), so the RFC-strict machine has no allocation behavior to differ from.",
+    "impl": "The buffer is allocated at the declared length before any payload byte arrives, capped by maxMessageSize with the check running first, which is what buys one allocation per message; the exposure is declared length per stalled connection.",
+    "observed": [
+      "ws/cost_test.go:TestPayloadBufferIsTheDeclaredLengthBeforeAnyByteArrives",
+      "model/cost/LEDGER.json (ENV:declared-length-alloc)"
+    ],
+    "needsObservation": false,
+    "notes": "Pinned while the in-flight payload budget makes the aggregate safe; a space-constrained deployment opts into staged buffers instead of changing the default."
+  },
+  {
+    "id": "DIFF:scratch-retention",
+    "title": "Decompression scratch is released by a retention policy",
+    "driver": "safety",
+    "pinned": true,
+    "status": "active",
+    "rfc": "Nothing in the specification addresses buffer retention.",
+    "impl": "releaseScratch drops an idle inflate buffer once recent use falls below cap/8 (floor 64 KiB), so retention tracks the traffic rather than the connection's peak.",
+    "observed": [
+      "ws/cost_test.go:TestInflateScratchTracksRecentUseNotHistory",
+      "model/cost/LEDGER.json (ENV:retained-inflate-scratch)"
+    ],
+    "needsObservation": false,
+    "notes": "Pinned: at connection scale, idle peak retention is the dominant memory cost, which is a safety property, not a tuning preference."
+  },
+  {
+    "id": "DIFF:probe-work-capped",
+    "title": "The final-block boundary probe is capped at the message-size limit",
+    "driver": "safety",
+    "pinned": true,
+    "status": "active",
+    "rfc": "The specification says nothing about the work a receiver may spend locating a block boundary.",
+    "impl": "Each probe inflates at most maxMessageSize output (probeGuard), so a peer cannot buy unbounded CPU with a high-ratio stream; the cap decides nothing, because a probe's output is a prefix of the message's output.",
+    "observed": [
+      "ws/cost_test.go:TestProbeInflateWorkIsCappedBySizeLimit",
+      "model/cost/LEDGER.json (ENV:inflate-probe-work)"
+    ],
+    "needsObservation": false,
+    "notes": "Pinned: this is the decompression CPU bound. It is a difference from the strict machine only in the sense that the strict machine is silent about cost."
+  }
+]

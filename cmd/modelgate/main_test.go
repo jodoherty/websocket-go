@@ -279,7 +279,8 @@ func TestDeletionCopyList(t *testing.T) {
 
 	// The deletion is the copy list: an artifact that is copied along cannot be
 	// the thing whose absence is being proved.
-	for _, forbidden := range []string{costArtifact, liveArtifact, costLedger, assumptions} {
+	for _, forbidden := range []string{costArtifact, liveArtifact, implArtifact, costLedger, assumptions,
+		implDifferences} {
 		if slices.Contains(sources, forbidden) {
 			t.Errorf("deletionSources() copies %q; the scratch tree must not contain it", forbidden)
 		}
@@ -365,5 +366,51 @@ func TestTailLines(t *testing.T) {
 	short := "only one line\n"
 	if got := tailLines(short, 20); got != short {
 		t.Errorf("tailLines of a short run should be returned whole, got %q", got)
+	}
+}
+
+func TestImplDifferencesRejectUnattributedEntries(t *testing.T) {
+	// An id without the prefix, an entry with no driver, one that states neither
+	// behavior, a compat claim with no observation and no admission of it, a status
+	// from nowhere, and a duplicate id: six findings, because each of those lets the
+	// difference table stop being a justification.
+	got := checkImplDifferences(entryRoot(t, implDifferences, []implDifference{
+		{ID: "no-prefix", Driver: "safety", Status: "active", RFC: "r", Impl: "i"},
+		{ID: "DIFF:no-driver", Status: "active", RFC: "r", Impl: "i"},
+		{ID: "DIFF:silent", Driver: "security", Status: "active"},
+		{ID: "DIFF:folklore", Driver: "compat", Status: "active", RFC: "r", Impl: "i"},
+		{ID: "DIFF:bad-status", Driver: "safety", Status: "someday", RFC: "r", Impl: "i"},
+		{ID: "DIFF:silent", Driver: "safety", Status: "active", RFC: "r", Impl: "i"},
+	}))
+	joined := strings.Join(got, "\n")
+
+	for _, want := range []string{
+		"DIFF: prefix", `no-driver" driver ""`, "must state both", "cites no third-party",
+		"\"someday\"", "duplicate id",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("findings missing %q:\n%s", want, joined)
+		}
+	}
+
+	if len(got) != 6 {
+		t.Errorf("checkImplDifferences() = %d findings, want 6:\n%s", len(got), joined)
+	}
+}
+
+func TestImplDifferencesAcceptCleanTable(t *testing.T) {
+	// Evidenced compat, an admitted unevidenced compat, a pinned safety departure and
+	// a pending decision with its notes: nothing to report.
+	got := checkImplDifferences(entryRoot(t, implDifferences, []implDifference{
+		{ID: "DIFF:observed", Driver: "compat", Status: "active", RFC: "r", Impl: "i",
+			Observed: []string{"ws/deflate_test.go:TestX"}},
+		{ID: "DIFF:admitted", Driver: "compat", Status: "active", RFC: "r", Impl: "i",
+			NeedsObservation: true},
+		{ID: "DIFF:pinned-safety", Driver: "safety", Pinned: true, Status: "active", RFC: "r", Impl: "i"},
+		{ID: "DIFF:waiting", Driver: "compat", Status: "pending", RFC: "r", Impl: "i",
+			NeedsObservation: true, Notes: "tests and mutants still missing"},
+	}))
+	if len(got) != 0 {
+		t.Errorf("clean table reported %d finding(s):\n%s", len(got), strings.Join(got, "\n"))
 	}
 }

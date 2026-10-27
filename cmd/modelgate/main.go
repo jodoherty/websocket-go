@@ -1,4 +1,4 @@
-// Command modelgate enforces the three-artifact invariant documented in
+// Command modelgate enforces the verification-artifact invariants documented in
 // AGENTS.md and doc/MODEL-HYGIENE.md: the RFC-correctness models in
 // model/gen/ are a standalone verification artifact, and the containment
 // (model/cost/) and termination (model/live/) artifacts are separately
@@ -75,6 +75,9 @@ const (
 	wsTestsDir   = "ws"
 	costArtifact = "model/cost"
 	liveArtifact = "model/live"
+	implArtifact = "model/impl"
+
+	implDifferences = "model/impl/DIFFERENCES.json"
 )
 
 // deletionScratchKeep is how much of a failed model run's output to echo: the
@@ -153,8 +156,8 @@ func costVocabulary() []string {
 // downstream one, or read a downstream ledger.
 func forbiddenRefs() []string {
 	return []string{
-		"model/cost", "model.cost", "model/live", "model.live",
-		"testdata/cost", "LEDGER.json", "ASSUMPTIONS.json",
+		"model/cost", "model.cost", "model/live", "model.live", "model/impl", "model.impl",
+		"testdata/cost", "LEDGER.json", "ASSUMPTIONS.json", "DIFFERENCES.json",
 	}
 }
 
@@ -188,6 +191,106 @@ type rfcLedgerEntry struct {
 	ID     string `json:"id"`
 	Basis  string `json:"basis"`
 	Reason string `json:"reason"`
+}
+
+// implDifference is one declared departure of the implementation model (M_I) from
+// the RFC-strict model (M_R). Driver names which of the three commitments the
+// departure serves; pinned means strict mode may not remove it, because
+// compatibility, security, or safety depends on the departure itself and not on
+// the tolerance it happens to grant; observed carries the evidence for a
+// compatibility departure, and a compatibility departure with no evidence must
+// say so out loud rather than have folklore supply it.
+type implDifference struct {
+	ID               string   `json:"id"`
+	Title            string   `json:"title"`
+	Driver           string   `json:"driver"`
+	Pinned           bool     `json:"pinned"`
+	Status           string   `json:"status"`
+	RFC              string   `json:"rfc"`
+	Impl             string   `json:"impl"`
+	Observed         []string `json:"observed"`
+	NeedsObservation bool     `json:"needsObservation"`
+	Notes            string   `json:"notes"`
+}
+
+func validDriver(driver string) bool {
+	return driver == "compat" || driver == "security" || driver == "safety"
+}
+
+func validStatus(status string) bool {
+	return status == "active" || status == "pending"
+}
+
+// checkImplDifferences validates the M_I difference table. It does not yet sweep
+// the two machines against each other (that is make impl-model); what it does
+// guarantee is that every declared departure is attributed, evidenced, and
+// reachable by name, so the table cannot quietly become a list of excuses.
+func checkImplDifferences(root string) []string {
+	findings := make([]string, 0, findingsCheckHint)
+
+	var entries []implDifference
+
+	readErr := readJSON(filepath.Join(root, implDifferences), &entries)
+	if readErr != nil {
+		return append(findings, fmt.Sprintf("%v (the difference table must exist; an empty array "+
+			"is the correct contents while no departure is declared)", readErr))
+	}
+
+	seen := make(map[string]bool, len(entries))
+
+	for _, entry := range entries {
+		findings = append(findings, implDifferenceFindings(seen, entry)...)
+	}
+
+	return findings
+}
+
+// implDifferenceFindings validates one declared departure. seen is the id set
+// carried across the sweep, so a duplicate is reported where it reappears.
+func implDifferenceFindings(seen map[string]bool, entry implDifference) []string {
+	findings := make([]string, 0, findingsCheckHint)
+
+	switch {
+	case entry.ID == "":
+		findings = append(findings, implDifferences+": entry with no id")
+	case !strings.HasPrefix(entry.ID, "DIFF:"):
+		findings = append(findings, fmt.Sprintf("%s: id %q must carry the DIFF: prefix",
+			implDifferences, entry.ID))
+	case seen[entry.ID]:
+		findings = append(findings, fmt.Sprintf("%s: duplicate id %q", implDifferences, entry.ID))
+	}
+
+	seen[entry.ID] = true
+
+	if !validDriver(entry.Driver) {
+		findings = append(findings, fmt.Sprintf("%s: entry %q driver %q is not compat, security, "+
+			"or safety — every departure from the RFC model serves one of the three commitments "+
+			"that outrank it", implDifferences, entry.ID, entry.Driver))
+	}
+
+	if !validStatus(entry.Status) {
+		findings = append(findings, fmt.Sprintf("%s: entry %q status %q is not active or pending",
+			implDifferences, entry.ID, entry.Status))
+	}
+
+	if entry.Status == "pending" && entry.Notes == "" {
+		findings = append(findings, fmt.Sprintf("%s: pending entry %q has no notes saying what is "+
+			"still missing", implDifferences, entry.ID))
+	}
+
+	if entry.RFC == "" || entry.Impl == "" {
+		findings = append(findings, fmt.Sprintf("%s: entry %q must state both the RFC behavior and "+
+			"this implementation's behavior — an unattributed difference cannot be reviewed",
+			implDifferences, entry.ID))
+	}
+
+	if entry.Driver == "compat" && len(entry.Observed) == 0 && !entry.NeedsObservation {
+		findings = append(findings, fmt.Sprintf("%s: compatibility entry %q cites no third-party "+
+			"observation and does not set needs_observation — compatibility means peers that exist, "+
+			"not tolerance we would like to keep", implDifferences, entry.ID))
+	}
+
+	return findings
 }
 
 // costLedgerEntry is one accepted resource envelope. Tests is the executable
@@ -251,6 +354,7 @@ func main() {
 	findings = append(findings, checkRFCLEDgers(*root)...)
 	findings = append(findings, checkCostLedger(*root)...)
 	findings = append(findings, checkAssumptions(*root)...)
+	findings = append(findings, checkImplDifferences(*root)...)
 	findings = append(findings, checkAxes(*root)...)
 
 	for _, finding := range findings {
@@ -262,7 +366,7 @@ func main() {
 		os.Exit(exitFailure)
 	}
 
-	outf("modelgate: three-artifact invariant holds\n")
+	outf("modelgate: verification-artifact invariants hold\n")
 }
 
 // deletionTargets are the RFC verification recipes: the frame-reassembly,
@@ -278,6 +382,13 @@ func deletionTargets() []string {
 // the scratch tree cannot fall back to a file the real tree happens to have.
 func deletionSources() []string {
 	return []string{"Makefile", rfcDir, testdataDir}
+}
+
+// deletedArtifacts are the directories the deletion test leaves behind: the RFC
+// recipes may not read any of them, which is the point of running them in a
+// scratch tree.
+func deletedArtifacts() []string {
+	return []string{costArtifact, implArtifact, liveArtifact}
 }
 
 func runDeletionTest(root string) error {
@@ -296,7 +407,7 @@ func runDeletionTest(root string) error {
 
 	// The deletion is the absence of the copy; confirm it, because a scratch
 	// tree that still had the artifacts would let a dependent model pass.
-	for _, rel := range []string{costArtifact, liveArtifact} {
+	for _, rel := range deletedArtifacts() {
 		_, statErr := os.Stat(filepath.Join(scratch, rel))
 		if statErr == nil {
 			return fmt.Errorf("%w: %s", errScratchDirty, rel)
@@ -311,11 +422,12 @@ func runDeletionTest(root string) error {
 		// make invocation, so the context only satisfies the subprocess API.
 		out, runErr := runMake(context.Background(), scratch, target)
 		if runErr != nil {
-			return fmt.Errorf("make %s failed with %s and %s absent: %w\n%s",
-				target, costArtifact, liveArtifact, runErr,
+			return fmt.Errorf("make %s failed with %s absent: %w\n%s",
+				target, strings.Join(deletedArtifacts(), ", "), runErr,
 				tailLines(out, deletionScratchKeep))
 		}
-		outf("deletion test: make %s passes without %s or %s\n", target, costArtifact, liveArtifact)
+		outf("deletion test: make %s passes without %s\n",
+			target, strings.Join(deletedArtifacts(), ", "))
 	}
 
 	return nil

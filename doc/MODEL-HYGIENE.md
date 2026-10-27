@@ -1,21 +1,24 @@
-# Model hygiene: three artifacts, three authorities
+# Model hygiene: four artifacts, four authorities
 
 This library's formal suite used to answer one question. It now has to answer
-three, and the answer to each rests on a different kind of evidence. The
+four, and the answer to each rests on a different kind of evidence. The
 distinction is not tidiness: mixed artifacts produce audit answers that
 cannot be extracted from a single artifact, and — worse — resource arguments
 creeping into specification justifications.
 
-## The three artifacts
+## The artifacts
 
 | artifact | directory | answers | authority | one trace can refute it |
 |---|---|---|---|---|
-| **RFC correctness** | `model/gen/` | do we conform to RFC 6455 / 7692 / 1951 / 3629? | the RFC text, cited per transition | yes |
+| **RFC-strict model (M_R)** | `model/gen/` | what does RFC 6455 / 7692 / 1951 / 3629 say, read literally? | the RFC text, cited per transition | yes |
+| **Implementation model (M_I)** | `model/impl/` | what does this library actually do, and where does it depart from M_R? | M_R plus the attributed differences in `DIFFERENCES.json` | yes |
 | **Containment** | `model/cost/` | what can a peer make us spend? | a declared envelope + a deterministic measurement | yes |
 | **Termination** | `model/live/` | does it always finish, and given what? | proof under named assumptions | no |
 
-The RFC artifact is the authoritative one and is **standalone**: it can be
-checked, regenerated, and audited with the other two directories deleted.
+The RFC artifact is the **measure** and is **standalone**: it can be checked,
+regenerated, and audited with the other three directories deleted. The
+implementation model is the **conformance target** — see *The implementation
+model* below.
 
 ### Why containment is not part of the RFC artifact
 
@@ -123,9 +126,10 @@ shape; the vocabulary rule is new:
 }
 ```
 
-`model/cost/LEDGER.json` — accepted **resource envelopes**. One entry is
-accepted today (`ENV:inflate-probe-work`); the schema's `tests` list is what
-makes an envelope falsifiable:
+`model/cost/LEDGER.json` — accepted **resource envelopes**. Three are accepted
+today (`ENV:inflate-probe-work`, `ENV:declared-length-alloc`,
+`ENV:retained-inflate-scratch`); the schema's `tests` list is what makes an
+envelope falsifiable:
 
 ```json
 {
@@ -148,8 +152,8 @@ verdict prints the set it used: "proved under {A1, A2}".
 An artifact joins `make gate` when its first witness or property lands, and,
 per rule 6, only if it can fail.
 
-- **`model/cost/` is graduated.** One envelope is accepted
-  (`ENV:inflate-probe-work`), `ws/cost_test.go` carries the counter it names,
+- **`model/cost/` is graduated.** Three envelopes are accepted,
+  `ws/cost_test.go` carries the counters they name,
   and `make cost` is in `gate`. The target asks `cmd/modelgate -run-pattern`
   for the test list rather than keeping its own, so the ledger is the single
   source of truth; `cmd/modelgate` fails if a witness names a test that no
@@ -160,9 +164,45 @@ per rule 6, only if it can fail.
   with no properties written `make live` prints `SKIPPED` and stays out of the
   gate. It must not be wired to `go test` when it lands (rule 5).
 
-## What stays outside all three
+## What stays outside all four
 
 Go runtime behaviour: `bytes.Buffer` capacity growth, mallocgc size classes,
 GC timing. No model of this shape reaches them, so per-connection retention is
 established by deterministic measurement and recorded as a gap between the
 containment contract and reality — an honest measurement note, not a proof.
+
+## The implementation model (M_I)
+
+`model/impl/` exists because compatibility, security and safety outrank strict RFC
+compliance (`AGENTS.md`), so "conform to the RFC" is the wrong target for code that
+deliberately tolerates what a browser sends, or resolves a mid-frame truncation to
+1006 for the sake of the application reading it. The split keeps both honest:
+
+- **M_R (`model/gen/`) never changes to match the code.** It is re-read against the
+  RFC and nothing else; a compat or safety decision is not an argument that the
+  specification means something else.
+- **M_I (`model/impl/`) is derived from M_R** — same states, same alphabet, outcome
+  overrides declared in one place — and the implementation must match it *exactly*.
+  No allowlist, no accepted warnings: zero warnings is the requirement.
+- **The two checking relations differ.** R2 (implementation vs M_I) is exact
+  conformance. R1 (M_I vs M_R) is a *computed* partition of every reachable
+  (state, input) into agree / differ-under-a-declared-id, required to match
+  `DIFFERENCES.json` in both directions — an undeclared divergence fails, and so
+  does a declared difference the code has outgrown. The sweep is `make impl-model`
+  (pending); `cmd/modelgate` validates the table's integrity meanwhile, so the
+  derived set has something honest to match when it lands.
+- **Differences are the strictness axes.** `pinned: false` ids are what
+  `WithStrictness(RFC)` will refuse; `pinned: true` marks departures security or
+  safety requires in both modes, which is why they are not dials. Per-id
+  discriminating traces replay one wire under both modes: M_R validates strict mode,
+  M_I validates the default.
+- **Attribution is mandatory.** Every entry names its `driver`
+  (`compat` | `security` | `safety`) — a departure serving none of the three
+  commitments that outrank the RFC has no case to make — and a `compat` driver
+  carries `observed:` evidence about a real third-party peer or sets
+  `needsObservation: true`. Compatibility means peers that exist, never older
+  versions of this library (`doc/COMPATIBILITY.md`).
+
+`ws/testdata/*/NOTES.json` stays the mechanism for domains whose M_I overlay does not
+exist yet; those entries migrate into the difference table as their machine gains the
+mode parameter, and new leniencies are recorded here from the start.
