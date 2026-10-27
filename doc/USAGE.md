@@ -268,9 +268,11 @@ _ = c.Close()
 ```
 
 `Shutdown` is §7.1.2's *Start the WebSocket Closing Handshake*: it puts the
-close frame on the wire and stops this side sending (`WriteMessage` then fails
-with `ErrClosed`, per §5.5.1), but it leaves the transport up and the read side
-live. That matters — §7.1.5 defines the connection's close code as the first
+close frame on the wire and stops this side sending *data* (`WriteMessage` then
+fails with `ErrClosed`, per §5.5.1) — while control frames stay writable, because
+§5.5.2 still owes a pong until a close frame is **received** and still permits a
+ping until the connection closes — and it leaves the transport up and the read
+side live. That matters — §7.1.5 defines the connection's close code as the first
 close frame **received**, so reading is the only way to learn it, and §5.5.1
 lets the peer keep sending until it has sent its own close.
 
@@ -636,6 +638,48 @@ service, add authentication and target allowlisting beyond the WebSocket
 layer — the VNC example below shows the shape: auth and an explicit
 per-user target resolution before the byte bridge.
 
+### Deliberate deviations and open choices
+
+Four places where this library is not the strictest possible reading, or where
+a resource choice belongs to the operator rather than to the RFC. They are
+listed so the next reviewer finds a decision instead of a bug. None of them is
+an RFC-correctness gap in the modeled surface: the modeled machines pin what the
+RFC requires, and each item below sits either outside those machines or inside a
+target set the RFC leaves open.
+
+- **A size violation closes with 1002, not 1009.** §7.4 puts 1009 ("message too
+  big") next to a size limit, and 1002 ("protocol error") is what an endpoint
+  sends when a frame breaks the rules it enforces — so both are defensible, and
+  the models carry the target set `{1002, 1009}` for it
+  (`doc/DEFLATE-MACHINE.md`). The code is one constant on `errMessageTooBig`;
+  switching it changes the wire, not the enforcement. See the comment on that
+  error.
+- **A frame's payload buffer is sized from the declared length, before the bytes
+  arrive** — so a peer that announces 64 MiB and then stalls costs 64 MiB until
+  the read deadline fires. The exposure is `maxMessageSize × open connections`
+  and it is the price of the one-allocation-per-message invariant
+  (`doc/CONFIDENCE.md`); the alternatives (grow the buffer with the bytes
+  received, or refuse a frame whose bytes arrive too slowly) each cost
+  something else. Measured, not yet an accepted containment envelope — see
+  `model/cost/README.md`.
+- **Per-connection scratch grows and never shrinks.** A connection that once
+  handled a 16 MiB compressed message keeps its inflate buffer for the
+  connection's lifetime. That is Go's capacity retention, not a leak: closing
+  the connection releases everything. A shrink policy (drop scratch that far
+  exceeds the recent working set) is an open choice, and it is measurement work
+  rather than model work — no finite-state artifact can prove a runtime's
+  retention behavior, so it is not in `model/cost/LEDGER.json`.
+- **The handshake is strict about extensions and lenient about the HTTP
+  version.** An offer naming an extension this library does not implement fails
+  the handshake, where §9.1 and the §4.2.2 */extensions/* step would let a
+  server ignore it and answer with no extension: a client that asked for
+  compression it will not get is better told at handshake time than after it has
+  built a protocol on the assumption. Conversely an `Upgrade: websocket` request
+  over HTTP/1.0 is accepted (no `ProtoMajor` check), because the mechanism is
+  defined for HTTP/1.1 but a 1.0 client that sends a complete WebSocket handshake
+  is unambiguous. Both are documented in `negotiateCompression` and the upgrade
+  validation.
+
 ## Running
 
 ```sh
@@ -646,6 +690,12 @@ make gate            # the full gate: lint + staticcheck + tests + race + fuzz
 make coverage        # statement coverage (unit suite)
 make branchcov       # branch coverage (cmd/branchcov, unit + e2e merged)
 make mcdc            # MC/DC audit (cmd/mcdc: required pairs traced to tests)
+make cost            # containment: measure the envelopes model/cost/LEDGER.json
+                     # names (bounds on what a peer can make the library spend)
+make model-hygiene   # the three model artifacts stay separate and keep their own
+                     # authority and ledgers (cmd/modelgate; see doc/MODEL-HYGIENE.md)
+make model-deletion  # opt-in, not in the gate: re-verify the RFC artifact in a
+                     # scratch tree with model/cost and model/live absent
 make e2e             # Go e2e + Playwright (Firefox and Chromium)
 ```
 

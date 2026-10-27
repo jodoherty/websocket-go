@@ -40,6 +40,72 @@ Rules that preserve it:
 If a change genuinely requires a second file, stop and discuss it — the
 single-file property is the project's central design commitment.
 
+## The three-artifact invariant (second only to the drop-in property)
+
+Modeling is split into three verification artifacts, each with its own
+authority, its own evidence relation, and its own ledger. They never merge,
+and none borrows another's authority. Full rationale: `doc/MODEL-HYGIENE.md`.
+
+| artifact | directory | answers | authority | one trace can refute it |
+|---|---|---|---|---|
+| **RFC correctness** | `model/gen/` | do we conform to RFC 6455 / 7692 / 1951 / 3629? | the RFC text, cited per transition | yes |
+| **Containment** | `model/cost/` | what can a peer make us spend? | declared envelope + deterministic measurement | yes |
+| **Termination** | `model/live/` | does it always finish, and given what? | proof under named assumptions | no |
+
+`model/gen/` is the authoritative artifact and it is **standalone**: it is
+checked, regenerated, and audited with the other two directories deleted.
+
+Rules, enforced by `make model-hygiene` (`cmd/modelgate`):
+
+- **One-way dependency.** Nothing in `model/gen/` may reference `model/cost/`,
+  `model/live/`, or their ledgers; the downstream artifacts may import the RFC
+  machines read-only. Legality comes from the RFC machine; only accounting
+  comes from the cost machine — two copies of the protocol logic drift, and
+  the drift is silent.
+- **The abstraction-input rule.** A new frame class in an RFC machine needs an
+  `# axis <name> — RFC <section>` marker in that machine, then
+  `make model-axes` to re-baseline `model/gen/AXES.json`. "Cost differs here"
+  is grounds to add the axis in `model/cost/`, never to widen an RFC machine:
+  the suite's value is that its state spaces are exhaustive, and a
+  cost-motivated axis turns a proof into bounded model checking silently.
+- **The deletion test.** `make model-deletion` (`cmd/modelgate -deletion-test`)
+  copies the recipes, `model/gen/` and `ws/testdata/` to a scratch tree that
+  never receives `model/cost/` or `model/live/` — not copying them *is* the
+  deletion — and runs `model close-model deflate-model deflstream deflstate`
+  there. Run it when the RFC artifact changes; `modelgate` enforces the
+  structural half (dependency direction) every run, and this is the behavioural
+  half. Opt-in because it re-runs five model targets; the static rule gates.
+- **Cost never argues with the RFC.** An entry in `ws/testdata/*/NOTES.json`
+  must cite `RFC <n>` and carry an id naming the obligation level it diverges
+  from (`SHOULD:`/`MAY:`); it may not mention cost, allocation, speed, budgets,
+  benchmarks, throughput, or latency. An entry in `model/cost/LEDGER.json`
+  must state a checkable envelope (a comparison) plus the measurement that
+  pins it, and must not cite the RFC as its justification. "Strict here was
+  too expensive" is a resource argument wearing a spec citation, and it is how
+  a standalone artifact quietly stops being one.
+- **Shared vocabulary by import, never by copy.** Containment and termination
+  witnesses name frame classes defined in the RFC machines.
+- **Liveness is not trace-replayable.** `make live` must not invoke `go test`;
+  a finite trace demonstrates that a run finished, never that it must.
+  Boundedness (monitorable from a finite prefix) is `model/cost/`; termination
+  is `model/live/`.
+- **The containment gate must be able to fail.** `model/cost/LEDGER.json` names
+  the Go tests that measure each envelope; `make cost` asks `cmd/modelgate` for
+  the run pattern rather than keeping its own list, and a ledger that names a
+  test which does not exist is a modelgate failure — `go test -run` is happy to
+  match nothing, and a gate whose witnesses never executed must not report
+  success. Same principle as `cmd/mut` refusing a run where every mutant is
+  uncompilable.
+- **`cmd/mut` and `cmd/mcdc` stay Go-side.** They audit the implementation's
+  test suite and cross-check all three artifacts; new bound comparisons and
+  deleted guards get mutants there, exactly as protocol invariants do.
+
+`model/cost/` has one accepted envelope (the boundary probe's inflate work) and
+is in `make gate`; `model/live/` is still a scaffold — a ledger of assumptions
+with no properties, so its target prints `SKIPPED` until it can fail. The one deliberately outside all three artifacts: Go runtime behaviour
+(`bytes.Buffer` capacity growth, mallocgc size classes, GC timing), which is
+established by measurement, never by proof.
+
 ## Licensing: public domain, no attribution
 
 All code in this repository is released into the public domain under the
@@ -107,6 +173,12 @@ make mut         # mutation gate: every curated security mutation must be
                 # cannot run the mutants or if every mutant is uncompilable
 make bench       # per-message and per-connection cost benchmarks
 make mcdc        # MC/DC audit: every compound decision traced to a test
+make cost        # containment: run the Go witnesses model/cost/LEDGER.json names
+                # (modelgate resolves the pattern; a witness test that vanished
+                # fails the target rather than matching nothing)
+make model-hygiene # three-artifact hygiene: the RFC machines stay standalone;
+                # ledgers keep their vocabularies (cmd/modelgate, static, the
+                # cheapest target in the set)
 make model       # frame-reassembly machine: model properties + trace fidelity
 make close-model # close-handshake machine: model properties + trace fidelity
 make deflate-model # RSV1/compressed-message machine: model properties +
@@ -166,6 +238,11 @@ disables and their why-each, is in `doc/LINTING.md`.
   implementation to the RFC's own test vectors (accept key, frames).
   Keep it pinned: when behavior must deviate, document the deviation in
   the function's doc comment with the section number.
+- The RFC artifact's authority is the RFC text alone: a behaviour is correct
+  because `model/gen/` cites the section and the replayed trace matches — never
+  because the strict reading was affordable. Cost arguments live in
+  `model/cost/LEDGER.json`, not in an RFC ledger (the three-artifact
+  invariant).
 - Protocol violations (bad close codes, 1-byte close payload, malformed
   handshake headers, request bodies on the GET) terminate the connection
   or the handshake with the RFC-mandated status/code. Invalid close
@@ -197,7 +274,12 @@ ws/keepalive_synctest_test.go keepalive read loop on a fake clock
                     plus the stalled-write bounded-write regression
 ws/closeframe_test.go Shutdown/Close/Drain: the close-frame write status
                     (nil on a live transport, the write failure on a stalled
-                    one, the already-closing refusal, the code rejection),
+                    one, the already-closing refusal, the code rejection), a
+                    ping received while closing answered with a pong that keeps
+                    the peer's close code (§5.5.2 excuses only a Close
+                    *received*), a pong the transport refuses ending the read,
+                    and the closing state writable for control frames only
+                    (§5.5.1 forbids data after a Close is sent),
                     Close as pure non-blocking teardown (abrupt, no frame,
                     never wedged by a stalled writer), that Shutdown leaves
                     the read side live, and Drain: the read side run to its
@@ -221,6 +303,12 @@ ws/bench_test.go    codec + round-trip benchmarks
 ws/memory_test.go   per-frame allocation budget (testing.AllocsPerRun)
 ws/branches_test.go error-branch coverage: malformed frames, control/fragment
                     paths, armIdle ping, write failure paths
+ws/cost_test.go  containment evidence: the deterministic counters behind
+                    model/cost/LEDGER.json — the boundary probe's inflated bytes
+                    per message (capped at the size bound, identical whether the
+                    peer's stream inflates to 1 MiB or 64 MiB), and that the cap
+                    rejects nothing the size bound would have accepted
+                    (single-stream, two-stream, limit+1)
 ws/branchgaps_test.go pins the individually hard-to-reach error branches
                     (write validation, close-code range, truncated 64-bit
                     length, 3-frame fragment chains, keepalive write paths)
@@ -234,7 +322,8 @@ ws/protocol_test.go  RFC 6455 §4.1 handshake-validation pins and the §7.4
                     close-code rules: unusable codes failed with 1002,
                     must-not-set codes never on the wire, request bodies
                     rejected, client-side subprotocol-echo verification
-                    (§1.9)
+                    (§1.9), and every abrupt end — at a read boundary or
+                    mid-frame — resolving to 1006 (§7.1.5)
 ws/deflate_test.go   permessage-deflate (RFC 7692): extension negotiation
                     (server offer parsing, client response verification), the
                     RSV1 state machine, compressed round trips (incl. empty
@@ -352,7 +441,12 @@ cmd/branchcov/  branch-coverage tool: derives per-branch outcomes from a
 cmd/mcdc/       MC/DC audit: enumerates every compound decision, computes
                 the required independence pairs from the boolean structure,
                 and verifies each is traced to an existing test subtest
-cmd/mut/        mutation gate: applies each of 74 curated security-relevant
+cmd/modelgate/  three-artifact hygiene (doc/MODEL-HYGIENE.md): dependency
+                direction between the artifacts, RFC-ledger vs containment-
+                ledger vocabularies, the assumption ledger's schema, and the
+                RFC machines' frame-alphabet baseline (AXES.json + axis
+                markers). Static: no model runs, no container
+cmd/mut/        mutation gate: applies each of 77 curated security-relevant
                 one-spot rewrites (operator flips, bound changes, deleted
                 guards, constant shifts) to a scratch copy of the ws package
                 and requires the full test suite to kill it; a surviving
@@ -376,6 +470,10 @@ doc/DEFLATE-STREAM.md the DEFLATE stream machine: part 1 -- the RFC 7692
                     the byte-granular streaming state machine (13
                     phases, content-agnostic), the Q1-Q5 self-checks,
                     the coarse nuXmv cross-check, the frame traces
+doc/MODEL-HYGIENE.md the three-artifact invariant: why RFC correctness,
+                    containment, and termination are separate artifacts; the
+                    rules cmd/modelgate enforces; the ledger schemas and the
+                    A-series assumptions
 doc/STATES.md     the frame-reassembly state machine: the RFC 6455
                     transformation, the shared RFC 3629 boundary machine
                     (P6 projection), trace
@@ -394,6 +492,16 @@ doc/DEFLATE-MACHINE.md the RSV1 / compressed-message state machine: RFC 7692
                 h3/             separate module: a real quic-go HTTP/3 extended-
                                 CONNECT (RFC 9220) round-trip over SessionOnStream
                                 (make e2e-h3)
+model/cost/     the containment artifact (doc/MODEL-HYGIENE.md): the accounting
+                layer over declared/received bytes, retained scratch, and
+                inflate work; LEDGER.json of accepted envelopes, each naming the
+                Go test that measures it (`make cost` runs exactly those, and
+                fails if one has vanished). Not an RFC transformation
+model/live/     the termination artifact (doc/MODEL-HYGIENE.md): verdicts
+                proved under ASSUMPTIONS.json (A1–A5: peer eventually closes,
+                transport eventually resolves, DeadlineStream fires,
+                WithDialer honest, net/http bounds request headers). No trace
+                replay by rule. Scaffold — zero properties today
 model/          model-based validation suite (doc/STATES.md): the RFC 6455
                 frame-reassembly machine, generated traces, and the nuXmv
                 container. Not a Go module (Python + SMV only), so the root
@@ -525,7 +633,9 @@ Makefile        the repeatable gate: make gate (the full set) plus the
                     mbt-gen / mbt-report / close-mbt-gen / close-report /
                     deflate-model / defl-gen / defl-report / deflstream /
                     deflstream-gen / deflstate / deflstate-model /
-                    deflstate-gen / branchcov / coverage / e2e targets
+                    deflstate-gen / model-hygiene / model-deletion /
+                    model-axes / cost /
+                    live / branchcov / coverage / e2e targets
 ```
 
 ## Workflow
@@ -538,6 +648,17 @@ Makefile        the repeatable gate: make gate (the full set) plus the
    public API).
 3. If the change touches a compound decision: update the MC/DC registry
    and add the proving subtest.
+3a. If the change adds or changes a **bound** (allocation, inflate work,
+   retained scratch, per-connection inventory): record or update the envelope in
+   `model/cost/LEDGER.json` with the counter that pins it and the `tests` list of
+   `go test` functions that measure it — a bound with no test is a bound with no
+   gate, and `cmd/modelgate` fails if a listed test disappears. A change to
+   **termination** behaviour updates `model/live/` and its `ASSUMPTIONS.json`
+   references.
+3b. If the change widens an RFC machine's frame alphabet: add the
+   `# axis <name> — RFC <section>` marker to the machine, then
+   `make model-axes` and commit the baseline diff. If the only justification
+   is cost, the axis belongs in `model/cost/` instead.
 4. Run `make gate` — all targets, including e2e.
 5. Commit with an imperative subject describing the behavior, not the
    files.

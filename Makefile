@@ -1,7 +1,7 @@
 GOLANGCI ?= golangci-lint
 MBT_IMAGE ?= websocket-go-model:latest
 
-.PHONY: all gate lint staticcheck test race fuzz bench coverage branchcov mcdc utf8-model model model-image mbt-gen mbt-report close-model close-mbt-gen close-report deflate-model defl-gen defl-report deflstream deflstream-gen deflstate deflstate-model deflstate-gen mut multiver e2e e2e-h2 e2e-h3 e2e-connect demo certgen
+.PHONY: all gate lint staticcheck test race fuzz bench coverage branchcov mcdc model-hygiene model-deletion model-axes utf8-model model model-image mbt-gen mbt-report close-model close-mbt-gen close-report deflate-model defl-gen defl-report deflstream deflstream-gen deflstate deflstate-model deflstate-gen cost cost-gen live mut multiver e2e e2e-h2 e2e-h3 e2e-connect demo certgen
 
 # The whole gate: strict lint (all linters), independent staticcheck
 # opinion, and the full test suite under the race detector.
@@ -9,7 +9,7 @@ all: lint staticcheck test
 
 # The complete validation gate (AGENTS.md's list plus fuzz and e2e) in one
 # command: there is no CI, so this is the check to run before pushing.
-gate: all race fuzz bench mcdc model close-model deflate-model deflstream deflstate deflstate-model mut branchcov coverage multiver e2e e2e-connect
+gate: all race fuzz bench mcdc model-hygiene cost model close-model deflate-model deflstream deflstate deflstate-model mut branchcov coverage multiver e2e e2e-connect
 
 # Strictest standard lint: every linter enabled. The exclusion list lives in
 # .golangci.yml and is deliberately short and documented.
@@ -208,6 +208,63 @@ deflstate-gen:
 		echo "deflstate-gen: committed traces unchanged"; \
 	else \
 		echo "deflstate-gen: traces changed -- commit them"; git --no-pager diff --stat -- ws/testdata/deflstate; exit 1; \
+	fi
+
+# Three-artifact hygiene (AGENTS.md, doc/MODEL-HYGIENE.md): the RFC-correctness
+# machines in model/gen/ are a standalone verification artifact, and the
+# containment (model/cost/) and termination (model/live/) artifacts are modeled
+# and ledgered separately, never borrowing each other's authority. Static
+# checks only -- no model runs, no container -- so this is the cheapest target
+# in the gate and it runs before the expensive model targets.
+model-hygiene:
+	go run ./cmd/modelgate
+
+# The deletion test, executed: copy the RFC artifact's own inputs (model/gen,
+# ws/testdata, the recipes) to a scratch tree that never receives model/cost or
+# model/live, and verify there. Opt-in rather than gated — it re-runs five model
+# targets (minutes, Python only, no container) — while `model-hygiene` keeps the
+# cheap static rule in the gate. A model that had quietly learned to read a cost
+# counter or an assumption id fails here.
+model-deletion:
+	go run ./cmd/modelgate -deletion-test
+
+# Re-baseline the RFC machines' attacker-visible frame alphabet (model/gen/
+# AXES.json) after adding a class. A new class needs its
+# `# axis <name> — RFC <section>` marker in the machine first, so the
+# committed baseline diff is the record of a deliberate widening.
+model-axes:
+	go run ./cmd/modelgate -write-axes
+
+# Containment (model/cost/): measure every accepted envelope in
+# model/cost/LEDGER.json with deterministic counters -- never wall-clock. The
+# test list comes from the ledger itself (modelgate -run-pattern), so an
+# envelope cannot quietly lose its gate: if a named witness has been deleted the
+# target fails instead of matching nothing, and with the ledger emptied it
+# reports SKIPPED, which is the zero-envelope state rather than a pass.
+cost:
+	@pattern=$$(go run ./cmd/modelgate -run-pattern) || \
+		{ echo "cost: the containment ledger names witnesses that cannot be run"; exit 1; }; \
+	if [ -z "$$pattern" ]; then \
+		echo "cost: SKIPPED (no envelopes in model/cost/LEDGER.json yet)"; \
+	else \
+		echo "cost: measuring $$pattern"; \
+		go test -count=1 -run "$$pattern" ./ws/; \
+	fi
+	@if ls ws/testdata/cost/*.json >/dev/null 2>&1; then \
+		python3 model/cost/check_costprops.py; \
+	fi
+
+cost-gen:
+	@echo "cost-gen: SKIPPED (no witness generator yet; see model/cost/README.md)"
+
+# Termination (model/live/): verdicts proved under the assumptions in
+# model/live/ASSUMPTIONS.json. No trace replay and no `go test` here: a finite
+# observation can demonstrate that a run finished but never that it must.
+live:
+	@if ls model/live/*props.py >/dev/null 2>&1; then \
+		for f in model/live/*props.py; do python3 "$$f" || exit 1; done; \
+	else \
+		echo "live: SKIPPED (no properties; see model/live/README.md)"; \
 	fi
 
 # Build the model container (nuXmv). Rebuild only when model/Containerfile

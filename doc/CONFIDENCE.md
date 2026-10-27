@@ -96,7 +96,7 @@ hand-written editing.)
     count-mode profile (an `if`'s false branch is "the header was evaluated
     more times than its body was entered"; a `for`'s entry and exit are the
     header and body block counts; a `switch` gets one outcome per case plus a
-    no-match). The library sits at **91.8% branch coverage** (572 of 623
+    no-match). The library sits at **91.8% branch coverage** (574 of 625
     outcomes; the count varies by one or two between runs, because a few
     outcomes depend on scheduling in the stress tests). The uncovered
     outcomes are error paths that are structurally
@@ -127,13 +127,13 @@ hand-written editing.)
     observable outcome that only that decision flip produces. The tool
     re-checks every trace against the live source — a new or changed
     compound condition, a renamed test, or a pair that no longer flips the
-    decision fails the gate. Current state: **41 compound decisions, 93
+    decision fails the gate. Current state: **43 compound decisions, 97
     required pairs, all traced** (the permessage-deflate RSV gates and the
     extension-negotiation parsing contribute 14 of the decisions);
-    the other 259 if/for conditions are single-condition (branch-level, no
+    the other 260 if/for conditions are single-condition (branch-level, no
     MC/DC requirement). `make mcdc` reproduces the audit.
 13. **Mutation gate** (`make mut`) — the reverse check on the test
-    evidence above: `cmd/mut` applies each of **74 curated security-
+    evidence above: `cmd/mut` applies each of **77 curated security-
     relevant mutants** to a scratch copy of the ws package and requires the
     full test suite to kill it. Each mutant is a single one-spot rewrite of
     `ws/ws.go` — an operator flip (`>` → `>=`, `==` → `!=`), a bound
@@ -156,10 +156,22 @@ hand-written editing.)
     toolchain (which every scratch run is pinned to) can load the module,
     and a run in which every single mutant is uncompilable fails it — a
     gate that would verify nothing must never pass. Current state:
-    **74 mutants, 74 killed,
+    **77 mutants, 77 killed,
     0 survivors** — every invariant in the registry is pinned by at least
     one test, and the gate keeps it that way: a test that gets deleted or
     weakened stops killing its mutant.
+14. **Containment ledger** (`make cost`) — what a peer can make the library
+    *spend*, pinned by counted work rather than by outcomes.
+    `model/cost/LEDGER.json` accepts an envelope only together with the
+    `go test` functions that measure it; the target runs exactly that list, and
+    `cmd/modelgate` fails the run if a listed test has been renamed or deleted
+    (otherwise `go test -run` matches nothing and calls that success). Current
+    state: **1 envelope** — the permessage-deflate final-block boundary probe
+    inflates at most the message-size bound per probe, measured identical
+    (98,304 bytes at a 64 KiB limit) for wires standing for 1 MiB, 16 MiB and
+    64 MiB of payload, and killed by a mutant that removes the cap. Its authority
+    is the declared contract plus the deterministic measurement, never an RFC
+    citation: that separation of artifacts is `doc/MODEL-HYGIENE.md`.
 
 A note on `synctest`: we use it exactly where it fits, and nowhere else.
 The keepalive read loop is timing logic — probe at the boundary, kill on
@@ -206,7 +218,16 @@ error; RSV2/RSV3 are always errors), the §7.1.7 close discipline (every
 frame-level protocol violation — masking, reserved-bit misuse, a malformed
 or oversized frame, an unknown opcode — is answered with a 1002 close
 frame before the transport is torn down, so the peer sees the close rather
-than a bare TCP close), UTF-8 validation on text frames
+than a bare TCP close), the §7.1.5 resolution of every abrupt end (the peer's
+bytes stopping at a read boundary *or* part-way through a header, a length
+field, or a payload both mean no Close frame was received, so both read as
+status 1006 and never as a bare I/O error), the closing state's split write
+policy (§5.5.1 forbids only *data* frames after a Close is sent, while §5.5.2
+still owes a Pong — its sole excuse is a Close *received* — and still permits a
+Ping, so a ping arriving mid-handshake is answered and the peer's close code
+survives for the closing read to learn, while a pong the transport itself
+refuses is a broken pipe and ends the read),
+UTF-8 validation on text frames
 (RFC 6455 §5.6 — a non-UTF-8 text message, whole, reassembled from
 fragments, or compressed, fails the connection with 1007, the close Node's
 ws and browsers use; an OpText write that is not valid UTF-8 is refused

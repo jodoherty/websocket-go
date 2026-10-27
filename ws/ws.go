@@ -4016,6 +4016,20 @@ func (fc *frameCodec) checkRSV() error {
 
 // readFramePayload reads the mask key (when masked) and the payload, then
 // unmasks in place.
+//
+// The payload buffer is sized from the length the peer *declared*, before any of
+// its payload bytes have arrived: one make of exactly that size is what keeps the
+// read path at one heap allocation per message (pinned by memory_test.go), where
+// growing a buffer as bytes trickle in would allocate log(n) times per large
+// message. The contract that buys it is per-connection, not per-peer-byte: a peer
+// may make this side commit up to maxMessageSize for a frame it has not yet
+// filled, and the declared length is already capped at that value by the check in
+// readFrame, so nothing larger can be asked for. The exposure a peer drives is
+// therefore maxMessageSize multiplied by the number of connections it holds open
+// mid-frame — bounded per connection by this library, and bounded per process by
+// the accept rate and connection limits the deployment owns. Measured: 100 stalled
+// connections each declaring 16 MiB grew the heap by 1603 MiB (~16.03 MiB each),
+// released when the connections closed (model/cost/README.md, candidate envelope).
 func (fc *frameCodec) readFramePayload(size int64, masked bool) ([]byte, error) {
 	if masked {
 		n, err := io.ReadFull(fc.br, fc.mask[:])
@@ -4367,6 +4381,19 @@ var ErrNoDeadlineSupport = errors.New("ws: stream cannot enforce the configured 
 var errProtocol = errors.New("ws: protocol violation")
 
 // errMessageTooBig marks a frame or message that exceeds maxMessageSize.
+//
+// Documented deviation (RFC 6455 §7.4): the size limit is project policy — the
+// RFC bounds no message size — and crossing it fails the connection with 1002
+// (Protocol Error) on both the wire-side declared-length check and the
+// decompressed-size guard, where §7.4's closest-fit guidance would suggest 1009
+// (Message Too Big) for a message that is merely large. 1002 is squarely right
+// for the wire-side check, since a declared length past the limit is a frame that
+// violates §5.2, and one code is kept for both paths because one project limit
+// — not two RFC rules — is what the peer trips. The RFC permits either: a
+// receiver may answer a size violation with 1002 or 1009, which is why the
+// model's target set for it is {1002, 1009} (doc/DEFLATE-MACHINE.md). Callers
+// that care which limit fired have the sentinel: errors.Is(err, errMessageTooBig)
+// separates the size failures from every other protocol error.
 var errMessageTooBig = errors.New("ws: message exceeds size limit")
 
 var errInvalidUTF8 = errors.New("ws: text message is not valid UTF-8")
