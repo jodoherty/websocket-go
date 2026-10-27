@@ -1,0 +1,37 @@
+[
+  {
+    "id": "A1",
+    "statement": "The peer eventually sends a Close frame or ends the transport.",
+    "source": "peer",
+    "dependents": [],
+    "rationale": "RFC 6455 5.5.1 lets the peer keep sending data after our Close indefinitely, so drain and close-handshake termination are conditional on this and never unconditional. A silent peer that holds the socket open is a legal peer."
+  },
+  {
+    "id": "A2",
+    "statement": "The transport eventually delivers, fails, or goes silent past the configured window.",
+    "source": "transport",
+    "dependents": [],
+    "rationale": "A blackhole that neither delivers bytes nor reports an error and never trips an idle window is outside what any endpoint can detect; every read-progress property is indexed on this."
+  },
+  {
+    "id": "A3",
+    "statement": "A stream implementing ws.DeadlineStream enforces the deadlines it is given (its deadlines actually fire).",
+    "source": "application",
+    "dependents": [],
+    "rationale": "The library trusts the claim and does not verify it (doc/CONFIDENCE.md): implementing the methods as no-ops satisfies the interface and silently removes the keepalive and write bounds. The upgrade-time refusal covers the absent capability, not a dishonest one."
+  },
+  {
+    "id": "A4",
+    "statement": "A WithDialer connection is honest about its deadline semantics and carries whatever trust policy the dialer intends.",
+    "source": "application",
+    "dependents": [],
+    "rationale": "WithDialer replaces the transport entirely, including TLS and hostname verification; the library applies no policy of its own, so no liveness or trust property of a dialed session is provable without this."
+  },
+  {
+    "id": "A5",
+    "statement": "The HTTP layer in front of the upgrader bounds request headers (net/http's MaxHeaderBytes, default 1 MiB) before the handler runs.",
+    "source": "stdlib",
+    "dependents": [],
+    "rationale": "The server side needs no handshake-header cap of its own only because this holds; the client side caps its own response head read (handshakeHeaderLimit) precisely because the equivalent guarantee is absent there."
+  }
+]
