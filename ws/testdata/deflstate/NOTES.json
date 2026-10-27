@@ -23,15 +23,5 @@
     "id": "MAY:deflate-accept:lit-badcode",
     "basis": "RFC 7692 7.2.1 + RFC 1951 3.2.6 (the fixed Huffman code assignments).",
     "reason": "A wire carrying a fixed block the RFC's literal table does not define (the implementation's canonical table decodes 7-bit codes 0-23 as the EOB/length codes where the RFC has none) is malformed under the RFC's table; the implementation's canonical decoder decodes a legal message on some of these wires and delivers it. Accepted: the fixed-table deviation is documented in doc/DEFLATE-STREAM.md; the acceptance of the legal subset is a counted divergence from the RFC-literal table, not excused. (The mirror image is live on the wire: the RFC-literal empty final block, 13 00 with EOB = 7-bit code 32, decodes under the canonical table as a literal plus a non-final EOB -- the S_tailshape and witness traces pin both directions.)"
-  },
-  {
-    "id": "MAY:decompress-close-omitted",
-    "basis": "RFC 7692 6.2 (decompression algorithm; silent on failure) + RFC 6455 7.1.7 (SHOULD send a Close frame with an appropriate status code, MAY omit it).",
-    "reason": "A failed decompression (a corrupted or truncated DEFLATE stream the completion tail did not repair) is not a failure mode RFC 7692 assigns a Close frame to; the RFC's only obligation is to fail the connection (MUST). The implementation reports the error directly to the reader and sends no Close frame, taking the 7.1.7 MAY. Accepted: the SHOULD target set {1002, 1007} is under-specified by the RFC, and a bare teardown is the MAY outcome the RFC explicitly permits."
-  },
-  {
-    "id": "MAY:decompress-size-close-omitted",
-    "basis": "RFC 6455 7.4.2 (1009 'message too big') + RFC 7692 8 (decompression bombs, informative) + project maxMessageSize policy (the limit is not an RFC concept).",
-    "reason": "A decompressed payload that exceeds the project's maxMessageSize while decompressing has no RFC-mandated Close frame: the limit is project policy and RFC 7692 is silent on the overflow. The implementation reports the error directly to the reader and sends no Close frame, taking the 7.1.7 MAY. Accepted: the SHOULD target set {1002, 1009} is under-specified, and a bare teardown is the MAY outcome the RFC permits."
   }
 ]

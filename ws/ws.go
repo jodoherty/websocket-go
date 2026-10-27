@@ -2511,17 +2511,16 @@ func (c *RawConn) ReadEvent() (Event, error) {
 		case OpText, OpBinary, OpContinuation:
 			msgOp, payload, complete, closeCode, dataErr := c.readData(frm)
 			if dataErr != nil {
-				// A protocol violation the peer can still receive a Close frame
-				// for (the 7.1.7 SHOULD): answer with the code readData
-				// reports. A decompression failure (code 0) owes no Close frame
-				// here and is reported directly.
-				if closeCode != 0 {
-					what := strings.TrimPrefix(dataErr.Error(), errProtocol.Error()+": ")
+				// Every failure readData reports is answerable: the peer is
+				// still the sender, so the 7.1.7 SHOULD gets the code that
+				// violation carries — 1002 for a message-level or decompression
+				// failure, 1009 for the decompressed-size overflow, 1007 for
+				// non-UTF-8 text. A message that is merely incomplete is reported
+				// with no error at all, so there is no unanswerable case left to
+				// branch on here.
+				what := strings.TrimPrefix(dataErr.Error(), errProtocol.Error()+": ")
 
-					return Event{}, c.failWith(closeCode, what)
-				}
-
-				return Event{}, c.finish(dataErr)
+				return Event{}, c.failWith(closeCode, what)
 			}
 			if !complete {
 				continue
@@ -2588,9 +2587,12 @@ func (c *RawConn) readNextFrame() (frame, error) {
 // compressed, expands it. It returns the message opcode and payload; complete
 // reports whether a possibly fragmented message has ended. On a protocol
 // failure it also returns the close code the peer should be told (the 7.1.7
-// SHOULD): 1002 for a message-level violation, 1007 for a non-UTF-8 text
-// message, and 0 when no Close frame is owed (a decompression failure, which
-// the caller reports directly).
+// SHOULD), and a non-nil error always carries a non-zero one: 1002 for a
+// message-level violation or a failed decompression — RFC 7692 leaves the
+// decompression failure mode silent and RFC 6455 still asks for the wire answer
+// — 1009 when the payload overflows the message limit once expanded, and 1007
+// for a non-UTF-8 text message. A message that is merely incomplete is reported
+// with no error and code 0.
 func (c *RawConn) readData(frm frame) (Op, []byte, bool, int, error) {
 	msgOp, payload, complete, compressed, msgErr := c.handleData(frm)
 	if msgErr != nil {
@@ -2609,10 +2611,16 @@ func (c *RawConn) readData(frm frame) (Op, []byte, bool, int, error) {
 		c.fragCompressed = false
 		expanded, err := c.decompress(payload)
 		if err != nil {
-			// A decompression failure fails the connection but owes the peer
-			// no Close frame here (out of scope for the 7.1.7 reassembly
-			// contract): the caller reports the error directly (code 0).
-			return 0, nil, false, 0, err
+			// A decompression failure fails the connection, and the peer is still
+			// the sender, so the 7.1.7 SHOULD applies: answer, rather than tear down
+			// silently and leave the peer resolving the connection to 1006. RFC 7692
+			// §6.2 names no failure mode, which is why the models' target sets for
+			// these wires admit the omission; we take neither branch of that silence,
+			// and answer with the code the violation actually carries: 1002 for a
+			// Answered on the wire: 1002 for a corrupt DEFLATE stream (a malformed
+			// payload under the framing RFC 6455 governs) and 1009 for a payload that
+			// overflows the message limit once expanded. The models pin the split.
+			return 0, nil, false, decompressCloseCode(err), err
 		}
 
 		out = expanded
@@ -3749,7 +3757,14 @@ func (c *RawConn) decompress(src []byte) ([]byte, error) {
 // sentinel; everything else is a protocol violation.
 func (c *RawConn) wrapDecompress(err error) error {
 	if errors.Is(err, errMessageTooBig) {
-		return fmt.Errorf("%w: decompressed message exceeds the %d byte limit", errMessageTooBig, c.fc.maxMsg)
+		// Wrapped as a protocol violation as well as the size sentinel: this is the
+		// read side, where the violation is answered on the wire (RFC 6455 §7.1.7)
+		// and the close-frame reason is the violation text with that prefix trimmed.
+		// errors.Is(err, errMessageTooBig) still matches, so a caller that cares
+		// *which* limit fired keeps that — and it is what picks 1009 over 1002 for
+		// the answer this failure gets.
+		return fmt.Errorf("%w: %w: decompressed message exceeds the %d byte limit",
+			errProtocol, errMessageTooBig, c.fc.maxMsg)
 	}
 
 	return fmt.Errorf("%w: invalid compressed payload: %w", errProtocol, err)
@@ -3811,6 +3826,22 @@ func (c *RawConn) finalBlockBoundary(src []byte, start int) int {
 	}
 
 	return low
+}
+
+// decompressCloseCode is the RFC 6455 §7.1.7 answer to a failed decompression of
+// a permessage-deflate payload: 1009 (Message Too Big) when the payload
+// overflowed maxMessageSize once expanded — §7.4.2's code for a message that is
+// merely large, its framing having been perfectly good — and 1002 (Protocol
+// Error) for a corrupt or truncated stream, where what broke is the payload's
+// framing under the RFC this library enforces. RFC 7692 names no code of its own
+// (6.2 is silent on failure); this is the RFC 6455 answer applied to the failure
+// mode RFC 7692 introduces.
+func decompressCloseCode(err error) int {
+	if errors.Is(err, errMessageTooBig) {
+		return StatusMessageTooBig
+	}
+
+	return StatusProtocolError
 }
 
 // probeClean reports whether the flate decoder, re-armed on segment, reaches
@@ -4382,18 +4413,19 @@ var errProtocol = errors.New("ws: protocol violation")
 
 // errMessageTooBig marks a frame or message that exceeds maxMessageSize.
 //
-// Documented deviation (RFC 6455 §7.4): the size limit is project policy — the
-// RFC bounds no message size — and crossing it fails the connection with 1002
-// (Protocol Error) on both the wire-side declared-length check and the
-// decompressed-size guard, where §7.4's closest-fit guidance would suggest 1009
-// (Message Too Big) for a message that is merely large. 1002 is squarely right
-// for the wire-side check, since a declared length past the limit is a frame that
-// violates §5.2, and one code is kept for both paths because one project limit
-// — not two RFC rules — is what the peer trips. The RFC permits either: a
-// receiver may answer a size violation with 1002 or 1009, which is why the
-// model's target set for it is {1002, 1009} (doc/DEFLATE-MACHINE.md). Callers
-// that care which limit fired have the sentinel: errors.Is(err, errMessageTooBig)
-// separates the size failures from every other protocol error.
+// The size limit is project policy — the RFC bounds no message size — so §7.4
+// assigns it no code, and the two read paths that enforce it answer with the code
+// their violation actually carries. The wire-side declared-length check replies
+// 1002 (Protocol Error): a frame announcing a length past the limit is a frame
+// that violates §5.2's framing. The decompressed-size guard replies 1009 (Message
+// Too Big): nothing about that frame's framing was wrong, the payload simply will
+// not fit once expanded, which is the case §7.4.2 reserves 1009 for. The models
+// pin exactly this split — {1002, 1009} for the decompressed overflow, 1002 alone
+// for a malformed frame (doc/DEFLATE-MACHINE.md) — and the write side keeps the
+// sentinel without a close frame at all, since a refusal there is a local
+// decision about our own write, not a peer violation.
+// errors.Is(err, errMessageTooBig) separates the size failures from every other
+// protocol error on every path.
 var errMessageTooBig = errors.New("ws: message exceeds size limit")
 
 var errInvalidUTF8 = errors.New("ws: text message is not valid UTF-8")

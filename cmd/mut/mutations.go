@@ -32,6 +32,7 @@ func mutations() []mutation {
 		originMutations(),
 		compressionNegotiationMutations(),
 		optionMutations(),
+		decompressCloseMutations(),
 		closingWritePolicyMutations(),
 		abruptEndMutations(),
 	} {
@@ -407,6 +408,34 @@ func closingWritePolicyMutations() []mutation {
 			Replacement: "case stClosing:\n\t\treturn true",
 			Invariant: "RFC 6455 §5.5.1: the application MUST NOT send any more data frames after sending " +
 				"a Close; allowing them lets the endpoint talk after it said goodbye",
+		},
+	}
+}
+
+// decompressCloseMutations covers the §7.1.7 answer on the compressed path: the
+// code the peer is told, and the split between the two failure causes. Both
+// directions were once the accepted behavior — the model ledgers recorded the
+// silent teardown as an RFC 7692 silence — so the mutants are what keeps the
+// answer from quietly becoming a drop again.
+func decompressCloseMutations() []mutation {
+	return []mutation{
+		{
+			Name:        "decompress-failure-close-omitted",
+			Pattern:     "return 0, nil, false, decompressCloseCode(err), err",
+			Replacement: "return 0, nil, false, 0, err",
+			Invariant: "RFC 6455 §7.1.7 SHOULD: a failed decompression is answered with a Close " +
+				"frame before the transport goes down; reporting code 0 here restores the silent " +
+				"teardown that left the peer resolving the connection to 1006 (the " +
+				"MAY:decompress-*-close-omitted ledger entries this answer retired)",
+		},
+		{
+			Name:        "decompress-size-close-code",
+			Pattern:     "return StatusMessageTooBig",
+			Replacement: "return StatusProtocolError",
+			Invariant: "a payload that overflows maxMessageSize once expanded answers 1009 — §7.4.2's " +
+				"message-too-big, and the code the DEFLATE stream machine's target set names for the " +
+				"overflow — while a corrupt stream answers 1002; collapsing both to 1002 loses the " +
+				"distinction the models pin",
 		},
 	}
 }

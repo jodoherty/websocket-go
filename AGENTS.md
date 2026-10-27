@@ -328,7 +328,9 @@ ws/deflate_test.go   permessage-deflate (RFC 7692): extension negotiation
                     (server offer parsing, client response verification), the
                     RSV1 state machine, compressed round trips (incl. empty
                     and fragmented messages), decompression error branches,
-                    and the compressed-path allocation budget
+                    the §7.1.7 close answer on a failed decompression (1002)
+                    and on the decompressed-size overflow (1009), and the
+                    compressed-path allocation budget
 ws/decompressoracle_test.go the RSV1-model decompression oracle pin:
                     replaying model/gen/deflate_oracle.json (the
                     implementation's decompress() on every wire the model can
@@ -382,10 +384,11 @@ ws/mbt_deflate_test.go model-based validation runner for the RSV1 /
                     ws/testdata/deflate/*.json against a RawConn with
                     permessage-deflate negotiated (doc/DEFLATE-MACHINE.md).
                     Same MUST/SHOULD/MAY contract, same warning ledger
-                    (ws/testdata/deflate/NOTES.json); the two accepted
-                    entries are the RFC 7692 silences (a failed decompression
-                    owes no Close frame the RFC names; a decompressed size
-                    overflow likewise)
+                    (ws/testdata/deflate/NOTES.json). The ledger is empty:
+                    this machine replays at zero warnings, because a failed
+                    decompression and a decompressed-size overflow are both
+                    answered with a Close frame (1002 and 1009) instead of
+                    the RFC 7692 silence they used to be
 ws/deflstream_test.go the DEFLATE stream machine replay (part 1, doc/
                     DEFLATE-STREAM.md): every row of the exhaustive 1-2 byte
                     table (ws/testdata/deflstream/oracle.json, 65,792 rows)
@@ -417,7 +420,7 @@ ws/testdata/closehandshake/
 ws/testdata/deflate/
                     committed RSV1 / compressed-message traces (JSON): one per
                     (transition, side) over the 349-state machine; plus
-                    NOTES.json (two accepted RFC 7692 silences)
+                    NOTES.json (empty: no accepted divergences)
 ws/testdata/deflstream/
                     the exhaustive DEFLATE stream table (oracle.json, 65,792
                     rows: every 1-2 byte buffer, implementation layer + RFC
@@ -430,10 +433,10 @@ ws/testdata/deflstate/
                     (phase, output) classes -- single final frame, split
                     fragment, interleaved ping -- plus the two-stream
                     wires, the dist-too-far wire, and the text UTF-8
-                    pair; NOTES.json
-                    accepts the seven MAY IDs that fire (five
-                    deflate-accept shapes + the two close-omitted
-                    silences)
+                    pair; NOTES.json accepts the five MAY
+                    deflate-accept shapes that fire (the two
+                    close-omitted silences stopped firing when the
+                    compressed path began answering its failures)
 cmd/demo/       demo TLS server: /ws/echo, /ws/bearer, /ws/mtls, /ws/goodbye, /certinfo
 cmd/certgen/    generates the throwaway CA / server / client certificates
 cmd/branchcov/  branch-coverage tool: derives per-branch outcomes from a
@@ -446,7 +449,7 @@ cmd/modelgate/  three-artifact hygiene (doc/MODEL-HYGIENE.md): dependency
                 ledger vocabularies, the assumption ledger's schema, and the
                 RFC machines' frame-alphabet baseline (AXES.json + axis
                 markers). Static: no model runs, no container
-cmd/mut/        mutation gate: applies each of 77 curated security-relevant
+cmd/mut/        mutation gate: applies each of 79 curated security-relevant
                 one-spot rewrites (operator flips, bound changes, deleted
                 guards, constant shifts) to a scratch copy of the ws package
                 and requires the full test suite to kill it; a surviving

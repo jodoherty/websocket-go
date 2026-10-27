@@ -189,13 +189,27 @@ is the set of candidate codes:
 
 Each code in the set is its own SHOULD outcome (meeting any one raises no
 warning); the 7.1.7 MAY (omit the Close frame) is a counted warning under
-a stable ID. The two RFC 7692 silences — a failed decompression and a
-decompressed size overflow — are the assessable divergences this machine
-tracks (`MAY:decompress-close-omitted`,
-`MAY:decompress-size-close-omitted`), accepted in
-`ws/testdata/deflate/NOTES.json` with their RFC basis: the
-implementation reports those errors directly to the reader and sends no
-Close frame, which is the MAY outcome the RFC permits.
+a stable ID. The machine used to track two of those warnings —
+`MAY:decompress-close-omitted` and `MAY:decompress-size-close-omitted`,
+the two RFC 7692 silences where the implementation reported the failure to
+its own reader and tore the transport down without a word to the peer.
+**They no longer fire, and `ws/testdata/deflate/NOTES.json` is empty**: a
+corrupt or truncated stream is now answered with 1002 (a malformed payload
+under the framing RFC 6455 governs) and a decompressed-size overflow with
+1009 (§7.4.2's message-too-big — the frame's framing was fine, the payload
+simply will not fit). RFC 7692 §6.2 still names no Close frame, so the MAY
+remains a modeled outcome; we take neither branch of the silence.
+
+One fault-priority consequence of answering: on a fragment whose accumulated
+wire is already past the decompressed limit, the **size** verdict wins over
+the poison verdict, because the decoder fills output to the cap as it reads
+and faults there before it ever reaches the unjoinable bytes. The part-1
+reference (`deflate_stream.impl_decompress`) reports `size` on those
+accumulations and the machine follows it — the four
+`C?B5_7/contff`-style traces are `dec-size` targets ({1002, 1009}), not
+`decompress-fail` targets. Extending W6's oracle agreement to
+fragment-concatenated accumulations (it covers single-frame ones today) is
+the model work that would make that priority checked rather than reasoned.
 
 ## Properties
 

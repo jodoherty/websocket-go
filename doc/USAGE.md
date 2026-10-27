@@ -647,13 +647,17 @@ an RFC-correctness gap in the modeled surface: the modeled machines pin what the
 RFC requires, and each item below sits either outside those machines or inside a
 target set the RFC leaves open.
 
-- **A size violation closes with 1002, not 1009.** §7.4 puts 1009 ("message too
-  big") next to a size limit, and 1002 ("protocol error") is what an endpoint
-  sends when a frame breaks the rules it enforces — so both are defensible, and
-  the models carry the target set `{1002, 1009}` for it
-  (`doc/DEFLATE-MACHINE.md`). The code is one constant on `errMessageTooBig`;
-  switching it changes the wire, not the enforcement. See the comment on that
-  error.
+- **The two size limits answer with different codes, deliberately.** A frame
+  that *declares* a length past `maxMessageSize` is answered 1002 (Protocol
+  Error): that frame's own framing breaks §5.2. A payload that overflows the
+  limit only once expanded is answered 1009 (Message Too Big) — §7.4.2's code for
+  a message that is merely large, since nothing about its framing was wrong. The
+  models pin the split (the decompressed overflow's target set is `{1002, 1009}`,
+  the DEFLATE stream machine's is `{1009}`; `doc/DEFLATE-MACHINE.md`). The limit
+  itself is project policy — the RFC bounds no message size — so §7.4 mandates
+  neither code; the comment on `errMessageTooBig` carries the reasoning, and
+  `errors.Is(err, errMessageTooBig)` matches on both paths if your application
+  cares which one fired.
 - **A frame's payload buffer is sized from the declared length, before the bytes
   arrive** — so a peer that announces 64 MiB and then stalls costs 64 MiB until
   the read deadline fires. The exposure is `maxMessageSize × open connections`

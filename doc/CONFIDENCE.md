@@ -96,7 +96,7 @@ hand-written editing.)
     count-mode profile (an `if`'s false branch is "the header was evaluated
     more times than its body was entered"; a `for`'s entry and exit are the
     header and body block counts; a `switch` gets one outcome per case plus a
-    no-match). The library sits at **91.8% branch coverage** (574 of 625
+    no-match). The library sits at **91.9% branch coverage** (577 of 628
     outcomes; the count varies by one or two between runs, because a few
     outcomes depend on scheduling in the stress tests). The uncovered
     outcomes are error paths that are structurally
@@ -130,10 +130,10 @@ hand-written editing.)
     decision fails the gate. Current state: **43 compound decisions, 97
     required pairs, all traced** (the permessage-deflate RSV gates and the
     extension-negotiation parsing contribute 14 of the decisions);
-    the other 260 if/for conditions are single-condition (branch-level, no
+    the other 261 if/for conditions are single-condition (branch-level, no
     MC/DC requirement). `make mcdc` reproduces the audit.
 13. **Mutation gate** (`make mut`) — the reverse check on the test
-    evidence above: `cmd/mut` applies each of **77 curated security-
+    evidence above: `cmd/mut` applies each of **79 curated security-
     relevant mutants** to a scratch copy of the ws package and requires the
     full test suite to kill it. Each mutant is a single one-spot rewrite of
     `ws/ws.go` — an operator flip (`>` → `>=`, `==` → `!=`), a bound
@@ -156,7 +156,7 @@ hand-written editing.)
     toolchain (which every scratch run is pinned to) can load the module,
     and a run in which every single mutant is uncompilable fails it — a
     gate that would verify nothing must never pass. Current state:
-    **77 mutants, 77 killed,
+    **79 mutants, 79 killed,
     0 survivors** — every invariant in the registry is pinned by at least
     one test, and the gate keeps it that way: a test that gets deleted or
     weakened stops killing its mutant.
@@ -227,7 +227,10 @@ still owes a Pong — its sole excuse is a Close *received* — and still permit
 Ping, so a ping arriving mid-handshake is answered and the peer's close code
 survives for the closing read to learn, while a pong the transport itself
 refuses is a broken pipe and ends the read),
-UTF-8 validation on text frames
+a failed decompression answered with a Close frame — 1002 for a corrupt or
+truncated stream, 1009 for a payload that overflows the message limit once
+expanded — rather than the silent teardown that used to leave the peer resolving
+a bad compressed payload to 1006, and UTF-8 validation on text frames
 (RFC 6455 §5.6 — a non-UTF-8 text message, whole, reassembled from
 fragments, or compressed, fails the connection with 1007, the close Node's
 ws and browsers use; an OpText write that is not valid UTF-8 is refused

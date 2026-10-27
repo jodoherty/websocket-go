@@ -881,6 +881,109 @@ func TestDecompressedMessageAtLimitSucceeds(t *testing.T) {
 	}
 }
 
+// TestDecompressionFailureAnswersWithCloseFrame pins the §7.1.7 answer on the
+// compressed path: a peer whose DEFLATE stream this side cannot decode — corrupt,
+// or one that overflows the message limit once expanded — gets a Close frame
+// carrying 1002 before the transport goes down, and resolves the connection to
+// 1002 instead of to 1006 (an unanswered teardown looks like a network drop from
+// the outside). RFC 7692 §6.2 names no failure mode, which is why the model
+// ledgers recorded our silence as an accepted MAY (MAY:decompress-close-omitted,
+// MAY:decompress-size-close-omitted) until this answer went in; RFC 6455 governs
+// the framing either way. The local error keeps its own identity: the close frame
+// is for the peer.
+func TestDecompressionFailureAnswersWithCloseFrame(t *testing.T) {
+	t.Parallel()
+	// The answer's code is what the models' target sets pin: 1002 for a corrupt
+	// stream ({1002, 1007} on the RSV1 machine, {1002} on the stream machine) and
+	// 1009 for the expanded-size overflow ({1002, 1009} and {1009}).
+	cases := []struct {
+		name       string
+		payload    []byte
+		limit      int64
+		wantCode   int
+		wantReason string
+	}{
+		{
+			name:       "corrupt stream",
+			payload:    []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},
+			wantCode:   StatusProtocolError,
+			wantReason: "invalid compressed payload",
+		},
+		{
+			name:       "expanded over the limit",
+			payload:    deflateStream(t, bytes.Repeat([]byte{0}, 100_000)),
+			limit:      1 << 10,
+			wantCode:   StatusMessageTooBig,
+			wantReason: "decompressed message exceeds",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// A masked client frame (this side is the server) with RSV1 set, so
+			// the close frame we answer with is unmasked and readable here
+			// without a second decoder.
+			frame := encodeDataFrame(t, true, true, OpText, tc.payload)
+			frame[0] |= 0x40
+
+			fc := &fakeConn{data: frame}
+			c := newRawConn(fc, fc, false, 1<<20, 0, 0)
+			c.fc.deflate = true
+			if tc.limit != 0 {
+				c.fc.maxMsg = tc.limit
+			}
+
+			_, err := c.ReadEvent()
+			var cerr *CloseError
+			if !errors.As(err, &cerr) {
+				t.Fatalf("terminal = %v, want a *CloseError", err)
+			}
+			if cerr.Code != tc.wantCode {
+				t.Fatalf("terminal code = %d, want %d", cerr.Code, tc.wantCode)
+			}
+			if !strings.Contains(cerr.Reason, tc.wantReason) {
+				t.Errorf("terminal reason = %q, want it to name %q", cerr.Reason, tc.wantReason)
+			}
+			if !c.Closed() {
+				t.Error("connection must be terminal after a failed decompression")
+			}
+
+			// The peer's side: exactly one Close frame, 1002, carrying the reason
+			// the local error reports. No frame at all is the regression here.
+			if len(fc.written) < 4 {
+				t.Fatalf("wrote %d bytes, want a Close frame on the wire", len(fc.written))
+			}
+			if opcode := fc.written[0] & 0x0F; opcode != byte(OpClose) {
+				t.Fatalf("wire opcode = %d, want %d (Close)", opcode, OpClose)
+			}
+			if int(fc.written[1]) != len(fc.written)-2 {
+				t.Fatalf("wire length byte = %d, payload = %d bytes", fc.written[1], len(fc.written)-2)
+			}
+			wireCode := int(fc.written[2])<<8 | int(fc.written[3])
+			if wireCode != tc.wantCode {
+				t.Fatalf("wire close code = %d, want %d", wireCode, tc.wantCode)
+			}
+			if reason := string(fc.written[4:]); reason != cerr.Reason {
+				t.Errorf("wire reason = %q, local reason = %q: the peer must be told what failed", reason, cerr.Reason)
+			}
+		})
+	}
+
+	// The policy face reports the same verdict: a Session must not swallow the
+	// close or downgrade it to an unclassified I/O error.
+	t.Run("session reports the same close", func(t *testing.T) {
+		t.Parallel()
+		junk := encodeDataFrame(t, true, true, OpText, []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF})
+		junk[0] |= 0x40
+		s := newSession(deflateTestConn(junk, false), nil)
+		_, _, err := s.ReadMessage()
+		var cerr *CloseError
+		if !errors.As(err, &cerr) || cerr.Code != StatusProtocolError {
+			t.Fatalf("session terminal = %v, want a CloseError with code %d", err, StatusProtocolError)
+		}
+	})
+}
+
 // TestUnquoteExtensionValue pins the RFC 6455 §9.1 quoted-string
 // handling: a quoted parameter value is unescaped (\" and \\), tab is
 // the only control character permitted, and any other control or high

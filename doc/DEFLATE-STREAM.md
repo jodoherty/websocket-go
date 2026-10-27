@@ -44,10 +44,12 @@ assigns every buffer one of:
 | malformed | no continuation can make it complete                          |
 
 The RFCs are silent on what a receiver must do with a prefix or a
-malformed buffer (RFC 7692 has no decompression-failure clause, the
-same silence the RSV1 machine's NOTES.json records); the
-classification is what the conformance ledger reasons about, not a
-wire mandate.
+malformed buffer (RFC 7692 has no decompression-failure clause); the
+classification is what the conformance ledger reasons about, not a wire
+mandate. What the silence used to buy on the *wire* — no Close frame at all
+— is gone: the RSV1 machine's ledger records no close-omitted entries
+anymore, because a failed decompression is answered with 1002 and a
+decompressed-size overflow with 1009.
 
 ## Part 1: the reference classifier (model/gen/deflate_stream.py)
 
@@ -272,8 +274,8 @@ only frame that decompresses:
     FF F7 00, LEN = 8 with one data byte, decoding to eight --
     and through repetition codes, e.g. the oracle wire 73 74 04
     03 00, a dynamic block decoding to seven 0x41), CORRUPT / EOF
-    (the coded 1002, MAY bare teardown:
-    MAY:decompress-close-omitted), OK (the delivered payload,
+    (the coded 1002; the bare teardown stays a modeled MAY and no
+    longer fires), OK (the delivered payload,
     asserted byte-for-byte).
   * the ledger: a delivered message from a wire the RFC 7692
     7.2.1 class does not name COMPLETE (a truncated stream, a

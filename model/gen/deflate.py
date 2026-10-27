@@ -656,6 +656,14 @@ def _comp_cont(state, frame):
     kind = wire_kind(frame)
     if kind in ("poison", "bad"):
         if f["fin"]:
+            if count > MAXMSG:
+                # The decompressed output was already past the limit before this
+                # frame's bytes: the decoder fills output to the cap as it reads,
+                # so it faults on the size limit and never reaches the unjoinable
+                # bytes. The part-1 reference agrees (impl_decompress reports
+                # 'size' on this accumulation), and a limit crossing answers 1009
+                # -- target set {1002, 1009}, since the limit is project policy.
+                return TERM, [C.term(1009)], FAULT_RFC["dec-size"], "dec-size"
             # Decompression failure at completion: RFC 7692 names no Close
             # frame for it (6.2 is silent on failure); the generic RFC
             # 6455 7.1.7 SHOULD applies -- target set {1002, 1007}, MAY omit.
