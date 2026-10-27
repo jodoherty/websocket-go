@@ -96,7 +96,7 @@ hand-written editing.)
     count-mode profile (an `if`'s false branch is "the header was evaluated
     more times than its body was entered"; a `for`'s entry and exit are the
     header and body block counts; a `switch` gets one outcome per case plus a
-    no-match). The library sits at **91.9% branch coverage** (577 of 628
+    no-match). The library sits at **91.9% branch coverage** (581 of 632
     outcomes; the count varies by one or two between runs, because a few
     outcomes depend on scheduling in the stress tests). The uncovered
     outcomes are error paths that are structurally
@@ -130,10 +130,10 @@ hand-written editing.)
     decision fails the gate. Current state: **43 compound decisions, 97
     required pairs, all traced** (the permessage-deflate RSV gates and the
     extension-negotiation parsing contribute 14 of the decisions);
-    the other 261 if/for conditions are single-condition (branch-level, no
+    the other 262 if/for conditions are single-condition (branch-level, no
     MC/DC requirement). `make mcdc` reproduces the audit.
 13. **Mutation gate** (`make mut`) — the reverse check on the test
-    evidence above: `cmd/mut` applies each of **79 curated security-
+    evidence above: `cmd/mut` applies each of **81 curated security-
     relevant mutants** to a scratch copy of the ws package and requires the
     full test suite to kill it. Each mutant is a single one-spot rewrite of
     `ws/ws.go` — an operator flip (`>` → `>=`, `==` → `!=`), a bound
@@ -156,7 +156,7 @@ hand-written editing.)
     toolchain (which every scratch run is pinned to) can load the module,
     and a run in which every single mutant is uncompilable fails it — a
     gate that would verify nothing must never pass. Current state:
-    **79 mutants, 79 killed,
+    **81 mutants, 81 killed,
     0 survivors** — every invariant in the registry is pinned by at least
     one test, and the gate keeps it that way: a test that gets deleted or
     weakened stops killing its mutant.
@@ -166,7 +166,7 @@ hand-written editing.)
     `go test` functions that measure it; the target runs exactly that list, and
     `cmd/modelgate` fails the run if a listed test has been renamed or deleted
     (otherwise `go test -run` matches nothing and calls that success). Current
-    state: **2 envelopes**. `ENV:inflate-probe-work`: the permessage-deflate
+    state: **3 envelopes**. `ENV:inflate-probe-work`: the permessage-deflate
     final-block boundary probe inflates at most the message-size bound per probe,
     measured identical (98,304 bytes at a 64 KiB limit) for wires standing for
     1 MiB, 16 MiB and 64 MiB of payload, and killed by a mutant that removes the
@@ -174,8 +174,12 @@ hand-written editing.)
     length the peer declared — measured as the largest buffer the codec is ever
     asked to fill with zero payload bytes delivered (1 MiB declared, 1 MiB
     handed) — and an over-limit declaration hands the reader nothing at all, so
-    the cap is applied before the allocation. The authority here is the declared
-    contract plus the deterministic measurement, never an RFC citation: that separation of artifacts is `doc/MODEL-HYGIENE.md`.
+    the cap is applied before the allocation. `ENV:retained-inflate-scratch`:
+    decompression scratch tracks recent use rather than the connection's peak
+    (1,049,619 B retained after a 1 MiB message, 1,043 B once small traffic
+    follows), with both directions of the guard under mutation. The authority
+    here is the declared contract plus the deterministic measurement, never an
+    RFC citation: that separation of artifacts is `doc/MODEL-HYGIENE.md`.
 
 A note on `synctest`: we use it exactly where it fits, and nowhere else.
 The keepalive read loop is timing logic — probe at the boundary, kill on

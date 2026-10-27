@@ -100,8 +100,9 @@ Rules, enforced by `make model-hygiene` (`cmd/modelgate`):
   test suite and cross-check all three artifacts; new bound comparisons and
   deleted guards get mutants there, exactly as protocol invariants do.
 
-`model/cost/` has two accepted envelopes (the boundary probe's inflate
-work, the declared-length payload buffer) and
+`model/cost/` has three accepted envelopes (the boundary probe's inflate
+work, the declared-length payload buffer, the retained decompression scratch)
+and
 is in `make gate`; `model/live/` is still a scaffold — a ledger of assumptions
 with no properties, so its target prints `SKIPPED` until it can fail. The one deliberately outside all three artifacts: Go runtime behaviour
 (`bytes.Buffer` capacity growth, mallocgc size classes, GC timing), which is
@@ -451,7 +452,7 @@ cmd/modelgate/  three-artifact hygiene (doc/MODEL-HYGIENE.md): dependency
                 ledger vocabularies, the assumption ledger's schema, and the
                 RFC machines' frame-alphabet baseline (AXES.json + axis
                 markers). Static: no model runs, no container
-cmd/mut/        mutation gate: applies each of 79 curated security-relevant
+cmd/mut/        mutation gate: applies each of 81 curated security-relevant
                 one-spot rewrites (operator flips, bound changes, deleted
                 guards, constant shifts) to a scratch copy of the ws package
                 and requires the full test suite to kill it; a surviving

@@ -299,3 +299,96 @@ func TestOverLimitDeclarationAllocatesNoPayloadBuffer(t *testing.T) {
 		t.Fatalf("the size check let the codec ask for a %d byte payload buffer", handed)
 	}
 }
+
+// retainedScratch is what a connection keeps for decompression after a message
+// completes: the output buffer's capacity plus the wire staging buffer's. Both
+// are per-connection and both grow by Go's capacity retention, so without a
+// policy they remember the largest message the connection ever carried.
+func retainedScratch(raw *RawConn) int {
+	return raw.inflateBuf.Cap() + cap(raw.inflateWire)
+}
+
+// TestInflateScratchTracksRecentUseNotHistory pins ENV:retained-inflate-scratch:
+// retention may follow what the traffic uses, never what the history peaked at.
+// The bound is the one releaseScratch enforces — recent use times the allowed
+// slack, plus the floor below which holding capacity is not worth counting.
+func TestInflateScratchTracksRecentUseNotHistory(t *testing.T) {
+	t.Parallel()
+
+	const (
+		limit = 1 << 20
+		small = 1024
+	)
+
+	raw := compressedConn(limit)
+
+	_, decErr := raw.decompress(zerosStream(t, limit))
+	if decErr != nil {
+		t.Fatalf("decompress(1 MiB): %v", decErr)
+	}
+
+	peak := retainedScratch(raw)
+	if peak < limit/2 {
+		t.Fatalf("retained %d B after a %d B message: the buffer never grew to serve it", peak, limit)
+	}
+
+	// Traffic settles far below the peak. The envelope is about the *last*
+	// message, so the peak is allowed to be held for one more message and no
+	// further.
+	_, smallErr := raw.decompress(zerosStream(t, small))
+	if smallErr != nil {
+		t.Fatalf("decompress(small): %v", smallErr)
+	}
+
+	settled := retainedScratch(raw)
+	bound := small*scratchRetainFactor + scratchRetainFloor
+	if settled > bound {
+		t.Fatalf("retained %d B after small traffic (peak was %d B), envelope %d B", settled, peak, bound)
+	}
+
+	if settled >= peak {
+		t.Fatalf("retention did not follow the traffic down: %d B held, peak %d B", settled, peak)
+	}
+
+	t.Logf("retained scratch: peak %d B -> %d B after %d B messages (bound %d B)",
+		peak, settled, small, bound)
+}
+
+// TestReleaseScratchKeepsProportionalBuffers covers the other side of both
+// guards: buffers that the traffic actually uses are kept, which is what leaves
+// the steady state at one allocation per message. Without this half the shrink
+// could as well be "release every message" and the compressed allocation budget
+// would pay for it.
+func TestReleaseScratchKeepsProportionalBuffers(t *testing.T) {
+	t.Parallel()
+
+	const used = 1 << 20
+
+	raw := compressedConn(used)
+	_, warmErr := raw.decompress(zerosStream(t, 64))
+	if warmErr != nil {
+		t.Fatalf("decompress(warm-up): %v", warmErr)
+	}
+
+	raw.inflateBuf.Write(make([]byte, used))
+	raw.inflateWire = make([]byte, used)
+
+	raw.releaseScratch(used, used)
+
+	if raw.inflateBuf.Cap() < used {
+		t.Fatalf("output buffer released under proportional traffic: cap %d B, used %d B",
+			raw.inflateBuf.Cap(), used)
+	}
+
+	if cap(raw.inflateWire) != used {
+		t.Fatalf("wire buffer released under proportional traffic: cap %d B, used %d B",
+			cap(raw.inflateWire), used)
+	}
+
+	// Same buffers, traffic that collapses: both are now past the slack.
+	raw.releaseScratch(64, 64)
+
+	if raw.inflateBuf.Cap() != 0 || cap(raw.inflateWire) != 0 {
+		t.Fatalf("stale buffers kept: out %d B, wire %d B", raw.inflateBuf.Cap(), cap(raw.inflateWire))
+	}
+}

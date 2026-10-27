@@ -20,5 +20,16 @@
     ],
     "witness": "ws/cost_test.go (stalledPayload records the length of the buffer it was handed; headerDeclaring writes the frame header that declares it)",
     "reason": "The payload buffer is sized from the peer's declared length before the payload arrives, and that up-front sizing is what buys one allocation per message instead of one per read call. The peer therefore picks the size of the buffer, up to the cap this side configures, and the cap is checked before a byte is committed — so the per-connection worst case is maxMessageSize and nothing more. What is accepted is the swap: a bounded buffer that exists early in place of incremental growth that would allocate repeatedly and delay the failure. The exposure that remains, declared_len per stalled connection times however many connections a peer holds open mid-frame, is bounded by accept rate and connection limits the deployment owns rather than by this library. The 100-stalled-connections figure recorded in doc/USAGE.md (16 MiB declared each, +1603 MiB heap, released when the connections closed) is the process-level measurement of the same envelope."
+  },
+  {
+    "id": "ENV:retained-inflate-scratch",
+    "envelope": "inflate_scratch_retained(after message m) <= len(m)*scratchRetainFactor + scratchRetainFloor, and cap(inflateWire) <= wire(m)*scratchRetainFactor + scratchRetainFloor",
+    "measured": "raw.inflateBuf.Cap() + cap(raw.inflateWire) read directly after decompress() returns: 1,049,619 B retained after a 1 MiB message and 1,043 B after a single 1024 B message follows (bound 73,728 B), logged by TestInflateScratchTracksRecentUseNotHistory; TestReleaseScratchKeepsProportionalBuffers measures the keep side (1 MiB buffers under 1 MiB traffic retained, then released once use collapses to 64 B)",
+    "tests": [
+      "TestInflateScratchTracksRecentUseNotHistory",
+      "TestReleaseScratchKeepsProportionalBuffers"
+    ],
+    "witness": "ws/cost_test.go (retainedScratch reads the two per-connection decompression buffers; zerosStream builds the 1 MiB and 1 KiB messages)",
+    "reason": "Per-connection decompression scratch exists to buy the one-allocation-per-message invariant, and the runtime returns that capacity to nobody: a buffer that is live but idle is retained forever, so a peer that sends one large message an hour would cost the process a large buffer all day. The contract is that retention tracks recent use with slack — a buffer may hold up to eight times what the last message used, plus a floor under which the churn of releasing is not worth it — and the guard is written as the postcondition itself, so the envelope holds by construction and the witnesses only have to show the guard firing in both directions. The keep half is not decoration: releasing buffers the traffic still uses would make every message pay for the growth again, which the compressed allocation budget would then lose. What remains runtime behavior is the doubling inside the buffer's own growth, which is why the bound carries slack rather than equality; the release decision itself is ours, counted, and mutated from both sides."
   }
 ]

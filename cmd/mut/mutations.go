@@ -420,6 +420,23 @@ func closingWritePolicyMutations() []mutation {
 func decompressCloseMutations() []mutation {
 	return []mutation{
 		{
+			Name:        "scratch-retain-always",
+			Pattern:     "if used*scratchRetainFactor+scratchRetainFloor <= c.inflateBuf.Cap() {",
+			Replacement: "if true {",
+			Invariant: "decompression scratch is released only when recent use is a small fraction of what the " +
+				"buffer holds: buffers the traffic still uses are kept, which is what leaves the " +
+				"compressed steady state at one allocation per message (ENV:retained-inflate-scratch, " +
+				"measured by make cost). Releasing unconditionally pays for every message",
+		},
+		{
+			Name:        "scratch-retain-never",
+			Pattern:     "if used*scratchRetainFactor+scratchRetainFloor <= c.inflateBuf.Cap() {",
+			Replacement: guardDropClause,
+			Invariant: "capacity earned by one large message must not be held for the life of the " +
+				"connection: idle retention is what lets a peer that sends one big message an hour cost " +
+				"the process a big buffer all day (ENV:retained-inflate-scratch)",
+		},
+		{
 			Name:        "decompress-failure-close-omitted",
 			Pattern:     "return 0, nil, false, decompressCloseCode(err), err",
 			Replacement: "return 0, nil, false, 0, err",

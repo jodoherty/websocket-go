@@ -47,10 +47,10 @@ An optional extension, **not built** and not needed by the gate as it stands:
   named in the RFC machines' frame vocabulary (by import, never copied).
 
 Until that layer exists, an envelope whose worst case is only argued and never
-swept is a candidate, not an accepted entry — which is why the candidates below
-are outside the ledger.
+swept is a candidate, not an accepted entry — which is why a claim stays outside
+the ledger until it names the counter that measures it.
 
-Two envelopes are accepted:
+Three envelopes are accepted:
 
 - `ENV:inflate-probe-work` — the final-block boundary search asks the decoder
   whether a candidate prefix ends in a final block, and decoding is the only
@@ -74,20 +74,42 @@ Two envelopes are accepted:
   delay the failure), together with the exposure it leaves: declared length times
   the connections a peer holds open mid-frame, which is bounded by accept rate
   and connection limits the deployment owns.
+- `ENV:retained-inflate-scratch` — the decompression buffers are per-connection
+  scratch, kept so that steady-state decompression allocates only the payload. Go
+  gives capacity back to no one: a connection that carried one 16 MiB message
+  would hold a 16 MiB output buffer until it closed, whatever it did afterwards,
+  because the buffer is live and merely idle. `releaseScratch` replaces them when
+  the message that just completed used less than `cap / scratchRetainFactor`
+  (floor `scratchRetainFloor`), so **retention follows the traffic instead of the
+  history**: measured 1,049,619 B retained after a 1 MiB message, **1,043 B**
+  after one 1024 B message follows (bound 73,728 B). The other witness is the
+  necessary half — buffers the traffic still uses are *not* released, which is
+  what keeps the one-allocation-per-message steady state intact — and both
+  directions carry mutants (`scratch-retain-always`, `scratch-retain-never`).
+  The guard is the postcondition, so the envelope holds by construction and the
+  witnesses show it firing in both directions; what stays runtime behavior is the
+  doubling *inside* `bytes.Buffer` growth, which is why the bound has slack
+  instead of equality.
 
 `make cost` runs the tests the ledger names (the pattern comes from
 `cmd/modelgate -run-pattern`), and `cmd/modelgate` fails the run if a witness
 names a test that does not exist.
 
-Candidate envelopes, measured by hand and **not yet accepted** — each needs a
-deterministic counter before it can enter the ledger:
+## Where the two accepted allocation envelopes came from
 
-(Allocation against bytes received used to be a candidate: it is the
-`ENV:declared-length-alloc` envelope above. The process-level figure that
-motivated it stays useful — 100 stalled connections declaring 16 MiB grew the
-heap by 1603 MiB, released when the connections closed.)
-- **retained scratch**: after one 16 MiB compressed message the per-connection
-  inflate buffer keeps `cap=16384 KiB` for the life of the connection. Observed
-  by measurement; the Go runtime's capacity policy is what actually decides
-  (see "What stays outside all three" in `doc/MODEL-HYGIENE.md`), so this one may
-  end up as a measurement note rather than an envelope.
+Both began as hand-measured findings, and both entered the ledger by having
+their *shape* made checkable rather than by re-arguing the trade:
+
+- **Allocation against bytes received** — the motivating figure is still worth
+  knowing: 100 stalled connections declaring 16 MiB grew the heap by 1603 MiB
+  (~16.03 MiB each), released when the connections closed. `ENV:declared-length-alloc`
+  is the shape of it: what the peer picks, what the cap stops, and when.
+- **Retained scratch** — the measurement was `cap=16384 KiB` kept by one
+  connection after a single 16 MiB compressed message. The runtime's retention
+  policy is what made it look un-fixable (see "What stays outside all three" in
+  `doc/MODEL-HYGIENE.md`); what was fixable was our own decision to keep the
+  buffer forever, which is what `ENV:retained-inflate-scratch` now bounds.
+
+No candidate is currently waiting. A new one needs a deterministic counter in
+`ws/cost_test.go` before it can be entered — a heap observation from a benchmark
+run is evidence, not an envelope.

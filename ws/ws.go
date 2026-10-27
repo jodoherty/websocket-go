@@ -3749,8 +3749,31 @@ func (c *RawConn) decompress(src []byte) ([]byte, error) {
 	}
 	payload := make([]byte, c.inflateBuf.Len())
 	copy(payload, c.inflateBuf.Bytes())
+	c.releaseScratch(len(payload), len(src))
 
 	return payload, nil
+}
+
+// releaseScratch gives back the decompression buffers when the message that just
+// completed used only a fraction of what they hold. Without it a connection that
+// carried one large compressed message keeps a buffer sized for that message
+// until it closes: Go's capacity retention, invisible to the collector because
+// the buffer is live and merely idle. Replacing the buffer is the only way to
+// return the capacity, and the cost is one garbage buffer — the next large
+// message then allocates exactly what a fresh connection's would, so traffic that
+// really uses its buffers keeps the one-allocation-per-message steady state.
+//
+// Each buffer has its own single-comparison guard: the decision is "recent use is
+// a small fraction of what is held", and one inequality per buffer keeps that
+// visible to the branch matrix.
+func (c *RawConn) releaseScratch(used, wire int) {
+	if used*scratchRetainFactor+scratchRetainFloor <= c.inflateBuf.Cap() {
+		*c.inflateBuf = bytes.Buffer{}
+	}
+
+	if wire*scratchRetainFactor+scratchRetainFloor <= cap(c.inflateWire) {
+		c.inflateWire = nil
+	}
 }
 
 // wrapDecompress maps the decompressor's errors: a size overflow keeps its
@@ -4350,6 +4373,15 @@ const (
 	// inflateCopyScratch sizes the per-connection io.CopyBuffer scratch used
 	// to move decompressed bytes into the message payload.
 	inflateCopyScratch = 32 << 10
+	// scratchRetainFloor is the decompression capacity that is never worth
+	// releasing: below it a connection holds no meaningful waste, and freeing
+	// it would cost the next message an allocation for nothing.
+	scratchRetainFloor = 64 << 10
+	// scratchRetainFactor is the slack between what a connection's most recent
+	// compressed message used and what its decompression buffers may keep:
+	// capacity past used*factor + floor is released when the message completes,
+	// so retention tracks the traffic instead of the connection's history.
+	scratchRetainFactor = 8
 )
 
 // deflateTailBytes are the octets appended to a received compressed payload

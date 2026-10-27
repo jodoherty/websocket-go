@@ -668,13 +668,16 @@ target set the RFC leaves open.
   (`make cost`, `model/cost/README.md`): the buffer is exactly the declared
   length, and a declaration past the limit allocates nothing because the check
   runs first.
-- **Per-connection scratch grows and never shrinks.** A connection that once
-  handled a 16 MiB compressed message keeps its inflate buffer for the
-  connection's lifetime. That is Go's capacity retention, not a leak: closing
-  the connection releases everything. A shrink policy (drop scratch that far
-  exceeds the recent working set) is an open choice, and it is measurement work
-  rather than model work — no finite-state artifact can prove a runtime's
-  retention behavior, so it is not in `model/cost/LEDGER.json`.
+- **Decompression scratch is released lazily, not eagerly.** A connection that
+  carried a 16 MiB compressed message keeps that output buffer for the *next*
+  message even if the next one is 1 KiB, and only then lets it go: `releaseScratch`
+  drops a buffer once recent use falls below `cap / 8` (with a 64 KiB floor below
+  which holding capacity is not worth the churn). Releasing on the completion of a
+  small message rather than at the start of the next one is what keeps the
+  steady-state allocation count untouched — the peak is held for exactly one
+  message. Measured and gated as `ENV:retained-inflate-scratch` (`make cost`). The
+  fixed buffers — the 16 KiB bufio pair and the 32 KiB copy scratch — are not
+  part of that story: they never grow.
 - **The handshake is strict about extensions and lenient about the HTTP
   version.** An offer naming an extension this library does not implement fails
   the handshake, where §9.1 and the §4.2.2 */extensions/* step would let a
