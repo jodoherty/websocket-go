@@ -335,8 +335,12 @@ func (s *Session) ReadMessage() (Op, []byte, error) {
 		switch event.Op {
 		case OpPing:
 			// Answer inline, exactly as a raw application would with
-			// RawConn.Pong: a failed pong write breaks the transport, so
-			// the read reports it and the connection is torn down.
+			// RawConn.Pong: RFC 6455 §5.5.2 makes the pong mandatory, and it
+			// stays mandatory after we have sent our own Close (the section's one
+			// excuse is a Close *received*), so RawConn.writable keeps the control
+			// opcodes open while closing precisely so this write can happen. A
+			// pong that still cannot be written means the pipe is broken: the read
+			// reports it and the connection is torn down.
 			pingErr := s.raw.Pong(event.Payload)
 			if pingErr != nil {
 				return 0, nil, s.raw.finish(pingErr)
@@ -2701,6 +2705,11 @@ func (c *RawConn) keepaliveTimeout(err error) (bool, error) {
 	// so a blackholed transport cannot wedge the read loop here.
 	pingErr := c.writeFrame(OpPing, nil, false)
 	if pingErr != nil {
+		// A probe that cannot be written is a broken pipe: §5.5.2 permits a Ping
+		// up to the moment the connection is closed, and RawConn.writable keeps
+		// the control opcodes available while this endpoint is closing, so a
+		// refusal here is the transport failing, not the closing state refusing
+		// to let us probe. The read ends with the write error.
 		return false, pingErr
 	}
 
@@ -2911,7 +2920,7 @@ func (c *RawConn) closedWriteErr() error {
 func (c *RawConn) writeFrame(opcode Op, payload []byte, compressed bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state.Load() != stOpen {
+	if !c.writable(opcode) {
 		return c.closedWriteErr()
 	}
 	if c.writeTimeout > 0 {
@@ -2931,6 +2940,40 @@ func (c *RawConn) writeFrame(opcode Op, payload []byte, compressed bool) error {
 	}
 
 	return writeErr
+}
+
+// writable reports whether a frame of this opcode may still be sent in the
+// connection's current state. The RFC splits the closing state by frame type, and
+// the split is load-bearing:
+//
+//   - §5.5.1: "The application MUST NOT send any more data frames after sending
+//     a Close frame." Data — text, binary, continuation — is finished once we
+//     have sent our Close, and a second Close is equally out (§5.5.1 requires the
+//     answer only from an endpoint that "did not previously send a Close frame",
+//     and §7.1.2 completes the handshake with one Close each way).
+//   - §5.5.2: "Upon receipt of a Ping frame, an endpoint MUST send a Pong frame
+//     in response, unless it already received a Close frame." The excuse is a
+//     Close *received*, not one sent: while we are closing and still waiting for
+//     the peer's Close, the pong is still owed, and a peer that pings before it
+//     closes is entitled to the answer rather than to an unanswered ping and a
+//     timeout.
+//   - §5.5.2 also permits a Ping "any time after the connection is established
+//     and before the connection is closed" — closing is not yet closed, so
+//     keepalive probing continues to be allowed traffic.
+//
+// So control frames stay writable while stClosing and everything else is
+// refused, while stClosed — where the transport is gone — writes nothing at all.
+// Treating the whole closing state as write-dead, as this file did before, turned
+// a required answer into a silent drop.
+func (c *RawConn) writable(opcode Op) bool {
+	switch c.state.Load() {
+	case stOpen:
+		return true
+	case stClosing:
+		return opcode == OpPing || opcode == OpPong
+	default:
+		return false
+	}
 }
 
 // failTransportWrite applies the terminal-failure verdict to a failed
@@ -3091,13 +3134,19 @@ func (c *RawConn) clearWriteDeadline() {
 // message to pass the peer's check (RFC 6455 §5.6). The frame is written
 // uncompressed: permessage-deflate applies to whole messages, and only
 // [RawConn.WriteMessage] compresses.
+//
+// State, by frame type: while the closing handshake is in flight the data opcodes
+// are refused with [ErrClosed] (§5.5.1 allows no more data after a Close is sent)
+// while OpPing and OpPong still write — §5.5.2 owes that answer until a Close is
+// *received*, and permits a ping until the connection closes; see
+// [RawConn.writable]. A terminal connection refuses every opcode.
 func (c *RawConn) WriteFrame(opcode Op, payload []byte, more bool) error {
 	validateErr := c.validateRawFrame(opcode, payload, more)
 	if validateErr != nil {
 		return validateErr
 	}
 	c.mu.Lock()
-	if c.state.Load() != stOpen {
+	if !c.writable(opcode) {
 		writeErr := c.closedWriteErr()
 		c.mu.Unlock()
 
@@ -3337,12 +3386,21 @@ func (c *RawConn) sendCloseFrame(code int, reason string) error {
 // This is the shutdown(SHUT_WR) half of the clean-closure sequence the RFC
 // gives as its own example in §7.1.1: shut the write side, keep reading until
 // the peer has said its piece, then close. After Shutdown the write half is
-// closed — RFC 6455 §5.5.1 says an application MUST NOT send any more data
-// frames after sending a Close frame, so writes fail with [ErrClosed] — while
-// the read half stays fully live, and it must: §7.1.5 defines this
-// connection's close code as the first Close frame *received*, which cannot be
-// learned without reading, and §5.5.1 lets the peer keep sending data until it
-// has sent its own Close.
+// closed to *data*: RFC 6455 §5.5.1 says an application MUST NOT send any more
+// data frames after sending a Close frame, so [RawConn.WriteMessage],
+// [RawConn.WriteJSON] and the data opcodes of [RawConn.WriteFrame] fail with
+// [ErrClosed]. Control frames are a different matter, and deliberately so:
+// §5.5.2 requires a Pong in response to a Ping "unless it already received a
+// Close frame" — the excuse is a Close received, not one we sent — and permits a
+// Ping "any time after the connection is established and before the connection is
+// closed", so [RawConn.Pong] and [RawConn.Ping] still write while closing (see
+// [RawConn.writable]). A peer that pings before it closes gets its answer rather
+// than a timeout.
+//
+// The read half stays fully live, and it must: §7.1.5 defines this connection's
+// close code as the first Close frame *received*, which cannot be learned without
+// reading, and §5.5.1 lets the peer keep sending data until it has sent its own
+// Close.
 //
 // So the idiomatic reader is: run the read side to its terminal —
 // [RawConn.ReadEvent] in a loop, or [RawConn.Drain] as one call — then call

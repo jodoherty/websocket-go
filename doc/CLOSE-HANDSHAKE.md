@@ -50,7 +50,7 @@ One method per step:
 
 | RFC step | method | state effect |
 |---|---|---|
-| `shutdown(SHUT_WR)` — §7.1.2 *Start the Closing Handshake* | `Shutdown(code, reason)` | `OPEN → CLOSING`; write half closed, read half live |
+| `shutdown(SHUT_WR)` — §7.1.2 *Start the Closing Handshake* | `Shutdown(code, reason)` | `OPEN → CLOSING`; data writes refused, control frames still sent (§5.5.1 / §5.5.2), read half live |
 | `recv()` until 0 | `ReadEvent` / `ReadMessage` to its terminal — or `Drain`, which runs that loop and reports the terminal | `CLOSING → CLOSED` when the peer's Close lands |
 | `close()` — §7.1.1 *Close the WebSocket Connection* | `Close()` | transport down; no-op if already down |
 
@@ -251,6 +251,34 @@ entire initiating half of the handshake would be unmodelled.
   write-side MUST NOT (no data after a Close — `closeframe_test.go`), the §5.5.1
   "as soon as practical" timing, the §7.1.1 transport-close SHOULDs, and the two
   MAY alternatives (recorded as accepted, not asserted).
+- **Known alphabet gap** (the next model change): the machine's only `CLOSING`
+  input is the peer's Close body. §5.5.1 lets the peer keep sending non-close
+  frames after we send ours and until it sends its own, so the machine cannot see
+  them — and cannot express what they must not do, nor what they make us owe.
+  What that window owes is now settled in the implementation, on the RFC's terms:
+  §5.5.2 requires a Pong in response to a Ping "unless it already received a
+  Close frame" — the excuse is a Close *received*, not one we sent — and permits a
+  Ping "any time after the connection is established and before the connection is
+  closed", while §5.5.1 forbids only *data* frames after a Close is sent. So
+  `writable(opcode)` keeps the control opcodes open while closing and refuses the
+  data opcodes, the automatic pong answers a mid-handshake ping, and the peer's
+  close code survives to be resolved by §7.1.5.
+
+  The model extension that pins all of this: `ping` (and `data`) as inputs in
+  every state — `OPEN + ping` answers with a pong and stays `OPEN` (§5.5.2);
+  `CLOSING + ping` answers with a pong, stays `CLOSING`, and learns no close code,
+  because §7.1.5 resolves only on a Close frame received; `CLOSING + data` stays
+  `CLOSING` (§5.5.1's "no guarantee that the endpoint that has already sent a
+  Close frame will continue to process data" makes delivery or discard a MAY, both
+  of which the traces should allow); `CLOSED` absorbs both (§7.1.4). That is a
+  legal axis for an RFC machine under `doc/MODEL-HYGIENE.md` — the RFC itself
+  distinguishes these inputs — and it needs the machine citations, the
+  `# axis …` marker, and the `make model-axes` / `make close-mbt-gen`
+  re-baselines that follow. Until it lands the behavior is pinned in Go:
+  `TestClosingWritesControlFramesOnly` (the policy, both directions),
+  `TestPingAfterShutdownKeepsThePeersCloseCode` (the pong on the wire plus the
+  surviving code), and `TestPongWriteFailureEndsTheRead` (a pong the transport
+  refuses is a broken pipe, not a thing to ignore).
 
 ## Implementation mapping
 
@@ -264,5 +292,5 @@ entire initiating half of the handshake would be unmodelled.
 | echo + complete the handshake | `finalizeClose` (3326) |
 | terminal reporting (project) | `closeErrFor` / `terminalErr` (4229 / 4221) |
 | must-not-set / usable | `mustNotSetCloseCode` / `usableCloseCode` (2765 / 2777) |
-| write half closed in `CLOSING` | write gates test `state != stOpen` |
+| closing write policy | `writable(opcode)` gates `writeFrame` and `WriteFrame`: data and a second Close refused, `OpPing`/`OpPong` still written |
 | read half live in `CLOSING` | read gate tests `state == stClosed` (2430) |

@@ -27,6 +27,7 @@ const (
 	testMCDCRawWriteFrame       = "TestMCDCRawWriteFrame"
 	testMCDCTruncateReason      = "TestMCDCTruncateReason"
 	testMCDCTransportEnd        = "TestMCDCTransportEnd"
+	testClosingControlWrites    = "TestClosingWritesControlFramesOnly"
 	testMCDCStreamDeadlines     = "TestMCDCStreamDeadlines"
 	testMCDCDeflateRSV          = "TestMCDCDeflateRSV"
 	testMCDCDeflateControl      = "TestMCDCDeflateControl"
@@ -185,6 +186,23 @@ func rawWriteFrameTraces() []decisionTrace {
 // data message cannot start while a fragment is in progress (RFC 6455 §5.4).
 func writeFrameGuardTraces() []decisionTrace {
 	return []decisionTrace{
+		// ws.go (RawConn.writable): opcode == OpPing || opcode == OpPong — which
+		// frames may still be written while the closing handshake is in flight.
+		// RFC 6455 §5.5.1 forbids data frames after a Close is sent; §5.5.2 keeps
+		// the pong owed until a Close is *received* and permits a Ping until the
+		// connection closes, so the control opcodes stay open.
+		{
+			expr:       "opcode == OpPing || opcode == OpPong",
+			conditions: []string{"opcode == OpPing", "opcode == OpPong"},
+			pairs: []pairTrace{
+				// A ping still goes out while closing; a data frame in the same
+				// state is refused (the pong condition is false in both).
+				{0, []bool{true, false}, []bool{false, false}, testClosingControlWrites, "ping-writable"},
+				// A pong still goes out while closing; the same refused data
+				// frame is not (the ping condition is false in both).
+				{1, []bool{false, true}, []bool{false, false}, testClosingControlWrites, "pong-writable"},
+			},
+		},
 		// ws.go (WriteFrame): a new data message cannot
 		// start while a fragment is in progress; control frames may
 		// interleave. Outer decision: c.fragWriting && (OpText || OpBinary).

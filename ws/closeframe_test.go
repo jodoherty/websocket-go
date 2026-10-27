@@ -476,3 +476,149 @@ func TestSessionDrain(t *testing.T) {
 	}
 	<-serverDone
 }
+
+// TestPingAfterShutdownKeepsThePeersCloseCode pins the closing read against
+// ordinary traffic: RFC 6455 §5.5.1 lets the peer keep sending frames until it
+// has sent its own Close, so a ping in flight when we shut down is not a broken
+// pipe. The automatic pong is refused (the write half is closed), and treating
+// that refusal as a transport failure would record ErrClosed as the terminal and
+// lose the close code §7.1.5 says this endpoint must learn by reading.
+func TestPingAfterShutdownKeepsThePeersCloseCode(t *testing.T) {
+	t.Parallel()
+	// A ping, then the peer's close(1000), as a server would send them:
+	// unmasked, because this side is the client.
+	wire := append([]byte{0x89, 0x01, 'p'}, 0x88, 0x02, 0x03, 0xe8)
+	conn := &pongConn{fakeConn: fakeConn{data: wire}}
+	session := newSession(newRawConn(conn, conn, true, 1<<20, 0, 0), nil)
+
+	shutErr := session.Shutdown(1000, "bye")
+	if shutErr != nil {
+		t.Fatalf("Shutdown: %v", shutErr)
+	}
+
+	afterShutdown := len(conn.written)
+
+	_, _, readErr := session.ReadMessage()
+	if !errors.Is(readErr, io.EOF) {
+		t.Fatalf("ReadMessage after Shutdown = %v, want io.EOF: the peer's normal close must "+
+			"survive the ping it sends first (isErrClosed=%v)", readErr, errors.Is(readErr, ErrClosed))
+	}
+
+	// And the pong went out (§5.5.2): the closing state owes it until a Close is
+	// received, which is exactly what the frame after the ping is.
+	pong := conn.written[afterShutdown:]
+	if len(pong) != 7 || pong[0] != 0x8a {
+		t.Fatalf("no pong on the wire after the peer's ping: % x", pong)
+	}
+	if pong[6]^pong[2] != 'p' {
+		t.Fatalf("pong payload = % x, want the ping's payload echoed (§5.5.3)", pong)
+	}
+
+	// The data half really is closed: nothing else may follow our Close.
+	lateErr := session.WriteText("late")
+	if !errors.Is(lateErr, ErrClosed) {
+		t.Fatalf("WriteText after Shutdown = %v, want ErrClosed", lateErr)
+	}
+}
+
+// TestClosingWritesControlFramesOnly pins the closing-state write policy, which
+// the RFC splits by frame type: §5.5.1 forbids only *data* frames after a Close
+// has been sent, §5.5.2 still requires a Pong in response to a Ping ("unless it
+// already received a Close frame" — the excuse is a Close received, not one we
+// sent), and §5.5.2 permits a Ping "any time … before the connection is closed".
+// Refusing every write while closing drops a mandatory pong and leaves a peer
+// that pings before closing to wait out its own timeout instead of completing
+// the handshake.
+func TestClosingWritesControlFramesOnly(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ping-writable", func(t *testing.T) {
+		t.Parallel()
+		conn := &pongConn{fakeConn: fakeConn{}}
+		raw := newRawConn(conn, conn, true, 1<<20, 0, 0)
+
+		shutErr := raw.Shutdown(1000, "")
+		if shutErr != nil {
+			t.Fatalf("Shutdown: %v", shutErr)
+		}
+
+		before := len(conn.written)
+
+		pingErr := raw.Ping([]byte("k"))
+		if pingErr != nil {
+			t.Fatalf("Ping while closing = %v, want nil (§5.5.2 allows a ping until the connection is closed)",
+				pingErr)
+		}
+
+		frame := conn.written[before:]
+		// masked client ping: FIN|opcode, len|mask, 4-byte key, payload.
+		if len(frame) != 7 || frame[0] != 0x89 || frame[1]&0x80 == 0 {
+			t.Fatalf("ping written while closing = % x, want a masked 0x89 frame", frame)
+		}
+	})
+
+	t.Run("pong-writable", func(t *testing.T) {
+		t.Parallel()
+		conn := &pongConn{fakeConn: fakeConn{}}
+		raw := newRawConn(conn, conn, true, 1<<20, 0, 0)
+
+		shutErr := raw.Shutdown(1000, "")
+		if shutErr != nil {
+			t.Fatalf("Shutdown: %v", shutErr)
+		}
+
+		before := len(conn.written)
+
+		pongErr := raw.Pong([]byte("k"))
+		if pongErr != nil {
+			t.Fatalf("Pong while closing = %v, want nil: §5.5.2 owes the pong until a Close is "+
+				"received, and a Close we sent ourselves is not that excuse", pongErr)
+		}
+
+		frame := conn.written[before:]
+		if len(frame) != 7 || frame[0] != 0x8a {
+			t.Fatalf("pong written while closing = % x, want a 0x8A frame", frame)
+		}
+	})
+
+	t.Run("data-refused", func(t *testing.T) {
+		t.Parallel()
+		conn := &pongConn{fakeConn: fakeConn{}}
+		raw := newRawConn(conn, conn, true, 1<<20, 0, 0)
+
+		shutErr := raw.Shutdown(1000, "")
+		if shutErr != nil {
+			t.Fatalf("Shutdown: %v", shutErr)
+		}
+
+		afterShutdown := len(conn.written)
+
+		writeErr := raw.WriteMessage(OpText, []byte("late"))
+		if !errors.Is(writeErr, ErrClosed) {
+			t.Fatalf("WriteMessage while closing = %v, want ErrClosed (§5.5.1: no more data frames "+
+				"after sending a Close)", writeErr)
+		}
+		if len(conn.written) != afterShutdown {
+			t.Fatalf("%d extra bytes reached the wire after our Close: % x",
+				len(conn.written)-afterShutdown, conn.written[afterShutdown:])
+		}
+	})
+}
+
+// TestPongWriteFailureEndsTheRead is the other side of the mandatory-pong rule:
+// a pong that cannot be written at all (the transport, not the closing state,
+// refuses it) is a broken pipe, so the read reports it and the connection goes
+// terminal rather than swallowing the failure and reading on.
+func TestPongWriteFailureEndsTheRead(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("simulated pong write failure")
+
+	conn := &pongConn{fakeConn: fakeConn{data: append([]byte{0x89, 0x01, 'p'}, 0x88, 0x02, 0x03, 0xe8)},
+		writeErr: boom}
+	session := newSession(newRawConn(conn, conn, true, 1<<20, 0, 0), nil)
+
+	_, _, readErr := session.ReadMessage()
+	if !errors.Is(readErr, boom) {
+		t.Fatalf("ReadMessage with a failing pong = %v, want the write failure to be the terminal", readErr)
+	}
+}

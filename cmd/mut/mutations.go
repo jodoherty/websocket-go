@@ -32,6 +32,7 @@ func mutations() []mutation {
 		originMutations(),
 		compressionNegotiationMutations(),
 		optionMutations(),
+		closingWritePolicyMutations(),
 		abruptEndMutations(),
 	} {
 		all = append(all, section...)
@@ -321,13 +322,6 @@ func closeStateMutations() []mutation {
 			Invariant:   "a read on a closed connection must fast-fail with the recorded error",
 		},
 		{
-			Name:        "writeframe-closed-check-invert",
-			Pattern:     "defer c.mu.Unlock()\n\tif c.state.Load() != stOpen {\n\t\treturn c.closedWriteErr()",
-			Replacement: "defer c.mu.Unlock()\n\tif c.state.Load() == stOpen {\n\t\treturn c.closedWriteErr()",
-			Invariant: "an internal write (pong, keepalive ping, close) on a closing or closed connection " +
-				"must return the recorded error",
-		},
-		{
 			Name: "writemessage-closed-check-invert",
 			Pattern: "c.mu.Lock()\n\tif c.state.Load() != stOpen {\n" +
 				"\t\t// Read the recorded error while still holding the lock: closeErr is",
@@ -388,6 +382,31 @@ func abruptEndMutations() []mutation {
 			Invariant: "RFC 6455 §7.1.5: losing the transport is an abnormal closure whether the peer's " +
 				"bytes stop at a read boundary or part-way through a frame; dropping the second disjunct " +
 				"reports the ordinary network drop as a bare I/O error carrying no close status",
+		},
+	}
+}
+
+// closingWritePolicyMutations covers RawConn.writable: the closing state splits
+// by frame type — §5.5.1 forbids data frames after a Close is sent, while §5.5.2
+// still owes a Pong (its only excuse is a Close *received*) and still permits a
+// Ping until the connection closes. Refusing control writes is as much a
+// deviation as allowing data writes, so both directions get a mutant.
+func closingWritePolicyMutations() []mutation {
+	return []mutation{
+		{
+			Name:        "closing-control-write-refuse",
+			Pattern:     "case stClosing:\n\t\treturn opcode == OpPing || opcode == OpPong",
+			Replacement: "case stClosing:\n\t\treturn false",
+			Invariant: "RFC 6455 §5.5.2 owes a Pong until a Close is received (a Close we sent is not that " +
+				"excuse) and permits a Ping until the connection closes; refusing control writes while " +
+				"closing drops a mandatory answer and leaves a peer that pings before closing waiting",
+		},
+		{
+			Name:        "closing-data-write-allow",
+			Pattern:     "case stClosing:\n\t\treturn opcode == OpPing || opcode == OpPong",
+			Replacement: "case stClosing:\n\t\treturn true",
+			Invariant: "RFC 6455 §5.5.1: the application MUST NOT send any more data frames after sending " +
+				"a Close; allowing them lets the endpoint talk after it said goodbye",
 		},
 	}
 }
