@@ -1,5 +1,8 @@
 {
   "desc": "transition (CFT6_2W, cont1e); frames: ctext0, ccontC30, cont1e",
+  "divergence": {
+    "id": "DIFF:deflate-malformed-tables"
+  },
   "events": [],
   "frame": "cont1e",
   "frames": [
@@ -15,6 +18,9 @@
     "RFC 7692 6",
     "RFC 7692 6.1, RFC 6455 5.6"
   ],
+  "rfcMode": {
+    "reachable": false
+  },
   "side": "server",
   "terminal": {
     "outcomes": [

@@ -1,5 +1,8 @@
 {
   "desc": "transition (CFB_P41_4_1, cont02); frames: cbin0, cont0, cont02",
+  "divergence": {
+    "id": "DIFF:deflate-malformed-tables"
+  },
   "events": [],
   "frame": "cont02",
   "frames": [
@@ -15,6 +18,9 @@
     "RFC 7692 6",
     "RFC 7692 6.2, RFC 6455 7.1.7"
   ],
+  "rfcMode": {
+    "reachable": false
+  },
   "side": "client",
   "terminal": null
 }

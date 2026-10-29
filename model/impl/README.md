@@ -17,14 +17,19 @@ strict RFC conformance, then efficiency — see `AGENTS.md`):
 | **R2** | the implementation conforms to M_I | any mismatch, no allowlist — zero warnings is the requirement |
 | **R1** | M_I's departures from M_R are exactly the declared ones | an undeclared divergence, a stale declared one, or an entry with no driver/evidence |
 
-R1 is meant to be *computed*: sweep every reachable (state, input) through both
-evaluators — `trans(state, frame, mode)` with `mode ∈ {rfc, impl}` — and the
-transition either agrees or differs under a `DIFF:` id, in both directions. One
-machine with a mode parameter, not two copies: `model/impl/overlay.py` declares
-outcome overrides over `model/gen/`, and the difference set is derived rather
-than hand-maintained. That sweep is `make impl-model`, **pending**; what
-`cmd/modelgate` checks today is the table's integrity (every entry attributed,
-evidenced, uniquely named) so the derived set has something honest to match.
+R1 is *computed*: sweep every (state, input) through both evaluators —
+`trans(state, frame, mode)` with `mode ∈ {rfc, impl}` — and the
+transition either agrees or differs under a `DIFF:` id, in both
+directions. One machine with a mode parameter, not two copies:
+`model/impl/overlay.py` declares outcome overrides over `model/gen/`,
+and the difference set is derived rather than hand-maintained. The
+sweep is `make impl-model`, in the gate: `common` (1,656 cells, zero
+differ — the reassembly machine matches the RFC literally) and
+`deflate` (28,967 cells, 1,167 differ under the two declared families
+below). What `cmd/modelgate` checks is the table's integrity (every
+entry attributed, evidenced, uniquely named) and the vocabulary of
+the machine-level divergence allowlists (`ws/testdata/*/DIFFS.json`),
+so the derived set has something honest to match.
 
 ## Dependency direction
 
@@ -63,26 +68,52 @@ wire under both modes: M_R validates strict mode, M_I validates the default.
 
 `ws/testdata/*/NOTES.json` stays the mechanism until the domain it belongs to has
 its M_I overlay; entries then move here as attributed differences rather than
-accepted warnings. New leniencies go into this table from the start.
+accepted warnings. New leniencies go into this table from the start. The
+machine-level half of the move is a divergence allowlist
+(`ws/testdata/*/DIFFS.json`, generated with the machine's traces): the
+DIFFERENCES.json ids that machine's committed traces fire, checked by the
+trace replayer against the live connection and by modelgate against this table
+(shared vocabulary by import, never by copy).
 
-## Pending: the deflate classifier split
+## The deflate classifier split (done)
 
-`model/gen/deflate.py` classifies compressed payloads with
-`deflate_stream.impl_decompress` (its own words, lines 272-279), so that machine is
-written at the *implementation's* decompression layer already. Registering it in
-`overlay.MACHINES` with an empty `OVERRIDES` would print `0 differ` and mean
-nothing — M_R and M_I would be one machine, because the leniencies are baked into
-the base rather than overlaid. So:
+`model/gen/deflate.py`'s base dynamics classify with
+`deflate_stream.impl_decompress` (the implementation's decompression layer),
+so registering the machine with an empty `OVERRIDES` would print `0 differ`
+and mean nothing. The split threads `mode` through `deflate.trans`:
+`impl` is the machine's own dynamics (the base layer, what the committed
+traces replay live), `rfc` is the strict layer on the same states and
+alphabet (a non-final compressed fragment must carry a complete DEFLATE
+stream; a final frame completes only on the RFC 7692 7.2.1 shape;
+size/UTF-8 checks are reachable only on a conforming wire). The rfc
+layer reads a state through its accumulated-wire histories
+(`ACC_WIRES`, both modes' BFS, rfc reachability iterated to a fixed
+point; W8 pins the completion outcome is history-independent, the
+pending `d`-progress reads the conservative least-decoded history), and
+`divergence_id` attributes every differing cell to a family (W9 pins
+the partition: 991 malformed-table, 176 stream-incomplete):
 
-1. thread `mode` through `deflate.trans` and the trace generator, with `rfc`
-   classifying by `spec7692` (the RFC 7692 7.2.1 shape, already implemented) and
-   `impl` by `impl_decompress`;
-2. the five `MAY:deflate-accept` shapes and the three `deflstream` leniencies then
-   *are* the cells the classifier pair separates, and `ATTRIBUTED["deflate"]`
-   becomes checkable in both directions;
-3. traces carry both modes (the discriminating-trace requirement), so
-   `make deflate-model deflstream deflstate` all re-run against regenerated
-   expectations.
+- `DIFF:deflate-malformed-tables` — a wire the RFC 1951 3.2.2/3.2.5/3.2.6
+  reference faults (lit-badcode / len-nlen-mismatch / dist-* / btype-reserved)
+  that the implementation's decoder accepts and delivers; the strict layer
+  faults it (1002).
+- `DIFF:deflate-stream-incomplete` — a pending DEFLATE stream (no final
+  block) the implementation completes with its completion tail; the strict
+  layer faults the incomplete stream (1002).
 
-Until then `make impl-model` covers `common` only, and the deflate entries in
-`DIFFERENCES.json` are declared-and-evidenced but not computed.
+The cells the strict layer faults and the implementation still completes
+are the two families, exactly: `check_r1` requires the computed difference
+set to equal the declared one in both directions, and the traces carry
+both layers (the top-level block replays live; the `rfcMode` block is
+the strict reading of the same cell, verified against the model by
+`check_defltraces` and pinned by the sweep — a state the alphabet cannot
+reach under the strict dynamics carries no prefix and is pinned by the
+sweep, not a live replay).
+
+What remains is the stream machine's own overlay: `deflate_stream`'s
+reference classifier (`spec7692` over the 1–2 byte table) versus the
+implementation's (`impl_decompress`), the part-1 table's six accepted
+leniencies attributed to the families above. The part-2 byte-granular
+machine (`deflate_state`, Q1–Q4) is the implementation's streaming model
+by construction; its spec deltas are named at its trace level, so it
+needs no mode split.

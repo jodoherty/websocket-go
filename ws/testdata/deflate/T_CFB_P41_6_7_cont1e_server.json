@@ -1,5 +1,8 @@
 {
   "desc": "transition (CFB_P41_6_7, cont1e); frames: cbin0bomb, cont0, cont1e",
+  "divergence": {
+    "id": "DIFF:deflate-malformed-tables"
+  },
   "events": [],
   "frame": "cont1e",
   "frames": [
@@ -15,6 +18,9 @@
     "RFC 7692 6",
     "RFC 6455 7.4.2 (project maxMessageSize policy)"
   ],
+  "rfcMode": {
+    "reachable": false
+  },
   "side": "server",
   "terminal": {
     "outcomes": [

@@ -20,6 +20,22 @@
   "rfc": [
     "RFC 6455 5.4"
   ],
+  "rfcMode": {
+    "events": [
+      {
+        "kind": "msg",
+        "op": "binary",
+        "payload": "41",
+        "t": "event"
+      }
+    ],
+    "frames": [
+      "020141",
+      "8000"
+    ],
+    "reachable": true,
+    "terminal": null
+  },
   "side": "client",
   "terminal": null
 }

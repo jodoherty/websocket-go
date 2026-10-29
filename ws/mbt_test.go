@@ -52,6 +52,18 @@ type mbtTrace struct {
 	Frames         []string     `json:"frames"`
 	Events         []mbtEvent   `json:"events"`
 	Terminal       *mbtTerminal `json:"terminal"`
+	// RFCMode is the strict layer's reading of the same (FromState,
+	// Frame) cell (the rsv1 machine's M_R block; its own prefix frames
+	// and expectations). The observed impl outcome (the top-level block,
+	// asserted live above) must equal it, or the cell's declared
+	// divergence (Divergence) must name the difference. Traces of the
+	// other machines leave it absent.
+	RFCMode *mbtRFCMode `json:"rfcMode"`
+	// Divergence names the DIFFERENCES.json entry the cell's M_R/M_I
+	// difference is attributed to (present exactly when the rfcMode
+	// block differs from the top-level block; its id is checked against
+	// the machine's diff allowlist, DIFFS.json).
+	Divergence *mbtDivergence `json:"divergence"`
 	// Warnings are the counted divergences the trace expects on a
 	// delivered message: the MAY lenient acceptances (a wire the RFC
 	// 7692 7.2.1 class does not name compliant that the implementation
@@ -82,6 +94,25 @@ type mbtOutcome struct {
 	Note string  `json:"note"`
 }
 
+// mbtRFCMode is the strict layer's expectation block for a trace's cell
+// (the rsv1 machine's M_R reading: the RFC 7692 7.2.1 strict completion,
+// never the implementation's lenient one). A state the alphabet cannot
+// reach under the strict dynamics carries no frames and is pinned by the
+// model's sweep (make impl-model) rather than a live replay.
+type mbtRFCMode struct {
+	Reachable bool         `json:"reachable"`
+	Frames    []string     `json:"frames,omitempty"`
+	Events    []mbtEvent   `json:"events,omitempty"`
+	Terminal  *mbtTerminal `json:"terminal,omitempty"`
+}
+
+// mbtDivergence names the model/impl/DIFFERENCES.json entry a trace's
+// cell difference is attributed to (the M_I = M_R + differences relation,
+// one direction: every observed difference is a declared one).
+type mbtDivergence struct {
+	ID string `json:"id"`
+}
+
 type mbtWire struct {
 	Kind string `json:"kind"` // none | empty | coded
 	Code int    `json:"code"`
@@ -99,7 +130,7 @@ func loadTraces[T any](t *testing.T, dir, label string) []T {
 	}
 	var out []T
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || e.Name() == "NOTES.json" {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || e.Name() == "NOTES.json" || e.Name() == "DIFFS.json" {
 			continue
 		}
 		// The path is the fixed testdata dir plus a filename from its own

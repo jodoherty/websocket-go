@@ -4,7 +4,7 @@
 // (model/cost/) and termination (model/live/) artifacts are separately
 // modeled, separately ledgered, and never borrow each other's authority.
 //
-// It checks five things, all statically — no model runs, no container, no
+// It checks six things, all statically — no model runs, no container, no
 // Python — so it is the cheapest target in the gate:
 //
 //  1. artifact direction — nothing in model/gen/ references model/cost/,
@@ -21,7 +21,12 @@
 //     stated, sourced, and list the properties that consume them;
 //  5. alphabet stability — each RFC machine's attacker-visible frame alphabet
 //     matches model/gen/AXES.json, and a new class carries an
-//     `# axis <name> — RFC <section>` marker in that machine.
+//     `# axis <name> — RFC <section>` marker in that machine;
+//  6. difference attribution — every M_R/M_I divergence allowlist
+//     (ws/testdata/*/DIFFS.json, the M_I = M_R + differences relation the
+//     trace replayers check against) names only DIFFERENCES.json ids (the
+//     shared vocabulary is imported, never re-declared), each with a note
+//     stating what the family is.
 //
 // -deletion-test proves the standalone claim dynamically instead of statically:
 // it copies the RFC artifact's own inputs (model/gen, ws/testdata, the recipes)
@@ -245,6 +250,69 @@ func checkImplDifferences(root string) []string {
 	return findings
 }
 
+// diffAllowlistEntry is one accepted M_R/M_I difference family in a machine's
+// divergence allowlist (ws/testdata/*/DIFFS.json): the DIFFERENCES.json id the
+// machine's cells attribute to, with a note stating what the family is.
+type diffAllowlistEntry struct {
+	ID   string `json:"id"`
+	Note string `json:"note"`
+}
+
+// checkDiffAllowlists validates every ws/testdata/*/DIFFS.json against the
+// difference table: an allowlist id that DIFFERENCES.json does not carry is a
+// divergence attributed to nothing (the M_I = M_R + differences relation
+// breaks), and an entry with no note states no family.
+func checkDiffAllowlists(root string) []string {
+	findings := make([]string, 0, findingsCheckHint)
+
+	var declared []implDifference
+	declaredErr := readJSON(filepath.Join(root, implDifferences), &declared)
+	if declaredErr != nil {
+		return append(findings, fmt.Sprintf("cannot validate the divergence allowlists: %v", declaredErr))
+	}
+	hasID := make(map[string]bool, len(declared))
+	for _, entry := range declared {
+		hasID[entry.ID] = true
+	}
+
+	paths, globErr := filepath.Glob(filepath.Join(root, testdataDir, "*", "DIFFS.json"))
+	if globErr != nil {
+		return append(findings, fmt.Sprintf("cannot list the divergence allowlists: %v", globErr))
+	}
+
+	for _, path := range paths {
+		rel := relTo(root, path)
+		var entries []diffAllowlistEntry
+		listErr := readJSON(path, &entries)
+		if listErr != nil {
+			findings = append(findings, fmt.Sprintf("%s: %v (an empty allowlist is a parse error, "+
+				"not a valid content — a machine with no differences carries no DIFFS.json)", rel, listErr))
+
+			continue
+		}
+		seen := make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			switch {
+			case entry.ID == "":
+				findings = append(findings, rel+": entry with no id")
+			case !strings.HasPrefix(entry.ID, "DIFF:"):
+				findings = append(findings, fmt.Sprintf("%s: id %q must carry the DIFF: prefix", rel, entry.ID))
+			case !hasID[entry.ID]:
+				findings = append(findings, fmt.Sprintf("%s: %q is attributed but not declared in %s",
+					rel, entry.ID, implDifferences))
+			case entry.Note == "":
+				findings = append(findings, fmt.Sprintf("%s: %q names no family (the note is what makes the "+
+					"attribution reviewable)", rel, entry.ID))
+			case seen[entry.ID]:
+				findings = append(findings, fmt.Sprintf("%s: duplicate id %q", rel, entry.ID))
+			}
+			seen[entry.ID] = true
+		}
+	}
+
+	return findings
+}
+
 // implDifferenceFindings validates one declared departure. seen is the id set
 // carried across the sweep, so a duplicate is reported where it reappears.
 func implDifferenceFindings(seen map[string]bool, entry implDifference) []string {
@@ -355,6 +423,7 @@ func main() {
 	findings = append(findings, checkCostLedger(*root)...)
 	findings = append(findings, checkAssumptions(*root)...)
 	findings = append(findings, checkImplDifferences(*root)...)
+	findings = append(findings, checkDiffAllowlists(*root)...)
 	findings = append(findings, checkAxes(*root)...)
 
 	for _, finding := range findings {

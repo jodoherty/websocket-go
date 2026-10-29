@@ -18,6 +18,20 @@
   "rfc": [
     "RFC 6455 5.5"
   ],
+  "rfcMode": {
+    "events": [
+      {
+        "kind": "ctrl",
+        "op": "ping",
+        "t": "event"
+      }
+    ],
+    "frames": [
+      "89810102030440"
+    ],
+    "reachable": true,
+    "terminal": null
+  },
   "side": "server",
   "terminal": null
 }

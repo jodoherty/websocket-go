@@ -329,6 +329,59 @@ correct.
    COMPLETE under the spec classifier and delivered by the receiver's
    semantics with exactly that payload.
 
+## The strict layer (the M_R / M_I split)
+
+The machine above is the *implementation layer*: its completion
+semantics are the receiver's (`deflate_stream.impl_decompress`), and
+the leniencies the RFC 7692 7.2.1 shape does not name (a pending
+stream, a wire the RFC 1951 table faults) are baked into the base
+layer, not overlaid on it. The strict layer is the same states and
+alphabet with the RFC read literally:
+
+- **a non-final compressed fragment must carry a complete DEFLATE
+  stream** — a truncated one leaves the message pending, and the
+  decompressed count does not advance (the pending segment is
+  undecodable until completion);
+- **a final frame completes the message only when the accumulated wire
+  is the 7.2.1 shape** (`deflate_stream.spec7692` COMPLETE: one
+  complete byte-aligned stream plus the truncated stored header's
+  first octet); anything else is a decompression failure (1002, RFC
+  6455 7.1.7), with the size and UTF-8 checks reachable only on a
+  conforming wire.
+
+`deflate.trans(state, frame, mode)` carries both: `impl` is the base
+layer (the traces' live replay), `rfc` the strict reading. A state's
+strict reading goes through its accumulated-wire histories
+(`ACC_WIRES`: the impl-reachable and rfc-reachable wires per state, the
+rfc reachability iterated to a fixed point because the rfc dynamics
+reads the histories it is discovering); W8 pins the completion outcome
+is history-independent (the `d`-progress of a pending state reads the
+conservative least-decoded history — an intermediate state name, never
+a terminal result), and W9 pins the difference partition: the
+1,167 cells the layers differ on split exactly into the two declared
+families (991 `DIFF:deflate-malformed-tables`, 176
+`DIFF:deflate-stream-incomplete`), no unattributed cell and no declared
+family that fires nowhere. P9 pins the shape of the difference: the
+strict layer's terminals stay inside the implementation layer's plus
+the wire-fault 1002, and every strict delivery is an implementation
+delivery of the same operation.
+
+`divergence_id(state, frame)` is the attribution the sweep and the
+traces use. The committed traces carry both layers: the top-level
+block (the implementation reading, replayed live against a connection
+with permessage-deflate negotiated) and the `rfcMode` block (the
+strict reading of the same cell, with its own prefix frames — the rfc
+dynamics routes pending histories through the pair states, so the
+prefixes can differ; a state the alphabet cannot reach under the
+strict dynamics carries no prefix and is pinned by the sweep instead).
+A cell whose layers differ carries the `divergence` field naming the
+DIFFERENCES.json entry, checked by the replay against
+`ws/testdata/deflate/DIFFS.json` (the machine's divergence allowlist,
+regenerated with the traces; an id that fires on no trace is stale) and
+by modelgate against the table itself. `make impl-model` sweeps the
+machine in both modes and requires the computed difference set to equal
+the declared one, in both directions.
+
 ## Scope and follow-ups
 
 - **The wire-size axis inside compressed fragments**: tracked, not
@@ -361,19 +414,24 @@ correct.
 ## Running it
 
 ```
-make deflate-model   # pure Python: W1-W7 + P1/P2/P6/P7/P8/RX/completeness/
-                     #   encoding + trace<->model consistency
-make test            # replays the committed traces (in the normal suite)
+make deflate-model   # pure Python: W1-W9 + P1/P2/P6/P7/P8/P9/RX/completeness/
+                     #   encoding + trace<->model consistency (both layers)
+make test            # replays the committed traces (in the normal suite);
+                     #   the rfcMode block is checked against the model,
+                     #   divergences against the DIFFS.json allowlist
 make defl-report     # print the RSV1 MBT warning count (the assessable summary)
 make defl-gen        # regenerate the traces (needs the podman container);
                      #                     fails if the committed traces would change
+make impl-model      # R1: the two modes' difference equals the declared set
 make model-image     # build the nuXmv container (only when Containerfile changes)
 ```
 
 `deflate-model`, `defl-report`, and the replay run in the gate without any
 container; only regeneration (`defl-gen`) needs podman. The replay also
 enforces the `NOTES.json` allowlist (fail on an unaccepted warning or a
-stale entry), so `make defl-report` is the quick way to *see* the count
-the gate is enforcing. Regeneration is deterministic: the same model
-yields byte-identical traces, which is what the `defl-gen` idempotency
-check enforces.
+stale entry) and the `DIFFS.json` divergence allowlist (the M_R/M_I
+cells' declared differences, fired into the ledger only when the cell
+actually differs), so `make defl-report` is the quick way to *see* the
+counts the gate is enforcing. Regeneration is deterministic: the same
+model yields byte-identical traces, which is what the `defl-gen`
+idempotency check enforces.

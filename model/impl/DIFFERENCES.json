@@ -9,7 +9,7 @@
     "impl": "Delivered anyway: the accumulated bytes are decoded and the message is handed to the application, with the completion tail synthesised (deflateTailBytes) so the strict decoder can finish. The RFC-strict model treats it as a decompression failure.",
     "observed": [],
     "needsObservation": true,
-    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json; the third-party peer and version must be cited there before this entry stops being needs_observation. Strict mode refuses it."
+    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json; the third-party peer and version must be cited there before this entry stops being needs_observation. Also the rsv1 machine's R1 family: ws/testdata/deflate/DIFFS.json counts the 176 sweep cells the strict layer faults as a pending stream and the implementation completes. Strict mode refuses it."
   },
   {
     "id": "DIFF:deflate-padding-nonzero",
@@ -48,6 +48,22 @@
     ],
     "needsObservation": false,
     "notes": "The strict mode axis CompressionShapes. The per-shape witnesses are the deflstate traces named in that ledger."
+  },
+  {
+    "id": "DIFF:deflate-malformed-tables",
+    "title": "Accept DEFLATE wires the RFC 1951 reference faults as malformed",
+    "driver": "compat",
+    "pinned": false,
+    "status": "active",
+    "rfc": "RFC 1951 3.2.2 fixes the canonical code construction, 3.2.5 the dynamic header (HLIT/HDIST/HLEN/NLEN), and 3.2.6 the fixed code lengths; a wire whose literal code is outside the canonical assignment (lit-badcode), whose dynamic header is inconsistent (len-nlen-mismatch), whose distance code points past the input (dist-too-far) or into a reserved slot (dist-reserved), or whose block type is the reserved 11 (btype-reserved) is malformed under that reading.",
+    "impl": "The implementation's DEFLATE decoder (Go's flate, in the shape zlib emits) decodes these wires and the message is delivered; the RFC-strict model faults them as a decompression failure and answers 1002.",
+    "observed": [
+      "ws/testdata/deflstream/NOTES.json (the accepted MAY:deflate-accept lit-badcode, dist-too-far, dist-reserved shapes)",
+      "ws/testdata/deflstate/NOTES.json (the accepted MAY:deflate-accept:lit-badcode shape)",
+      "ws/testdata/deflate/DIFFS.json (the rsv1 machine's R1 sweep: the 991 cells the strict layer faults and the implementation delivers)"
+    ],
+    "needsObservation": true,
+    "notes": "The per-shape witnesses are the ledger entries cited above; the RSV1 machine's own cells are the R1 sweep's, counted in ws/testdata/deflate/DIFFS.json. Strict mode refuses them (the rfc layer's 1002); a third-party citation of a peer that emits one of these shapes must land in the ledgers before this entry stops being needs_observation."
   },
   {
     "id": "DIFF:http10-upgrade",

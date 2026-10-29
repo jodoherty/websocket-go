@@ -5,7 +5,9 @@ For each target transition (FROM, FRAME):
   1. compute the minimal frame sequence that fires the transition by BFS
      over the machine's non-terminal states (deflate.trans is the
      transition function, so the traces are derived from the formal
-     model);
+     model) -- in both layers: the impl prefix (the machine's own
+     dynamics) and the rfc prefix (the strict layer's dynamics, which
+     routes pending histories through the pair states);
   2. replay the sequence through deflate.trans to compute the expected
      ReadEvent results (message payload reconstructed: plain messages
      carry the concatenation of their frames' payloads, compressed
@@ -15,7 +17,14 @@ For each target transition (FROM, FRAME):
      must be violated (the transition must be reachable), else the two
      encodings disagree and generation fails;
   4. encode each frame to concrete bytes for both sides; emit one JSON
-     trace per side.
+     trace per side, carrying both layers' expectations: the top-level
+     block is the impl layer (replayed live against a connection with
+     permessage-deflate negotiated) and the rfcMode block is the strict
+     layer's reading of the same (FROM, FRAME) cell (the next state and
+     events the RFC-strict machine computes; the Go replayer compares
+     its observed impl outcome against it, tolerating exactly the
+     declared difference-table divergence -- which the trace's
+     divergence field names, per cell).
 
 The JSON traces are committed to ws/testdata/deflate/ and replayed by
 ws/mbt_deflate_test.go. Regeneration is deterministic; `make defl-gen`
@@ -121,9 +130,10 @@ def tid_of(from_state, frame):
     return "T_%s_%s" % (from_state, frame)
 
 
-def minimal_prefix(from_state):
+def minimal_prefix(from_state, mode="impl"):
     """The shortest frame sequence that drives the machine from IDLE to
-    from_state (staying non-terminal), or None if unreachable."""
+    from_state under `mode` dynamics (staying non-terminal), or None if
+    unreachable in that mode."""
     if from_state == D.IDLE:
         return []
     if from_state == D.TERM:
@@ -135,7 +145,7 @@ def minimal_prefix(from_state):
         if s == from_state:
             break
         for f in D.FRAME_NAMES:
-            to, _, _, _ = D.trans(s, f)
+            to, _, _, _ = D.trans(s, f, mode)
             if to == D.TERM or to not in D.STATES:
                 continue
             if to in parent:
@@ -154,9 +164,10 @@ def minimal_prefix(from_state):
     return path
 
 
-def frames_for(from_state, frame):
-    """Minimal frame sequence that fires the transition (from_state, frame)."""
-    prefix = minimal_prefix(from_state)
+def frames_for(from_state, frame, mode="impl"):
+    """Minimal frame sequence that fires the transition (from_state, frame)
+    under `mode` dynamics."""
+    prefix = minimal_prefix(from_state, mode)
     if prefix is None:
         return None
     return prefix + [frame]
@@ -189,7 +200,7 @@ def citations(frames):
 
 def build_trace(tid, from_state, frame, frames, side):
     a = D.trace_assertions(frames)
-    return {
+    tr = {
         "id": "%s_%s" % (tid, side),
         "machine": "rsv1",
         "side": side,
@@ -202,6 +213,29 @@ def build_trace(tid, from_state, frame, frames, side):
         "events": a["events"],
         "terminal": a["terminal"],
     }
+    # The strict layer's reading of the same (FROM, FRAME) cell: its own
+    # prefix (the rfc dynamics route pending histories differently) and
+    # its own expectations (trace_assertions in rfc mode). A state the
+    # alphabet cannot reach under rfc dynamics carries no prefix and its
+    # cell is pinned by the model's sweep rather than a live replay.
+    rfc_frames = frames_for(from_state, frame, "rfc")
+    if rfc_frames is None:
+        tr["rfcMode"] = {"reachable": False}
+    else:
+        ar = D.trace_assertions(rfc_frames, "rfc")
+        tr["rfcMode"] = {
+            "reachable": True,
+            "frames": [D.encode(f, side).hex() for f in rfc_frames],
+            "events": ar["events"],
+            "terminal": ar["terminal"],
+        }
+    # The cell's M_R/M_I difference, named (the declared difference
+    # table's id the divergence is attributed to; absent when the layers
+    # agree).
+    d = D.divergence_id(from_state, frame)
+    if d:
+        tr["divergence"] = {"id": d}
+    return tr
 
 
 def reachable_closure(targets_):
@@ -252,6 +286,28 @@ def crosscheck_reachability(targets_):
     return result
 
 
+# The diff allowlist (DIFFS.json): the declared difference table's ids the
+# committed traces fire, with a fixed note per id (regenerated like the
+# traces; the entry set is exactly the fired set -- an id that fires on no
+# trace is stale, and check_defltraces enforces both directions).
+DIFFS_NOTES = {
+    "DIFF:deflate-malformed-tables": "The rsv1 machine's R1 family: a wire the RFC 1951 reference faults as malformed (lit-badcode / len-nlen-mismatch tables) that the implementation decodes and delivers; the strict layer faults it as a decompression failure (1002).",
+    "DIFF:deflate-stream-incomplete": "The rsv1 machine's R1 family: a pending DEFLATE stream (no final block) the implementation completes with its completion tail; the strict layer faults the incomplete stream (1002).",
+}
+
+
+def write_diffs(outdir, traces):
+    fired = []
+    for tr in traces:
+        d = tr.get("divergence")
+        if d and d["id"] not in fired:
+            fired.append(d["id"])
+    entries = [{"id": i, "note": DIFFS_NOTES[i]} for i in sorted(fired)]
+    with open(os.path.join(outdir, "DIFFS.json"), "w") as fh:
+        json.dump(entries, fh, indent=2)
+        fh.write("\n")
+
+
 def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(outdir, exist_ok=True)
@@ -261,6 +317,7 @@ def main():
     reach = crosscheck_reachability(targets_)
 
     count = 0
+    built = []
     for from_state, frame in targets_:
         name = tid_of(from_state, frame)
         frames = frames_for(from_state, frame)
@@ -273,10 +330,12 @@ def main():
             sys.exit("model disagreement: (%s,%s) reachable in Python but unreachable in nuXmv" % (from_state, frame))
         for side in ("server", "client"):
             tr = build_trace(name, from_state, frame, frames, side)
+            built.append(tr)
             with open(os.path.join(outdir, tr["id"] + ".json"), "w") as fh:
                 json.dump(tr, fh, indent=2, sort_keys=True)
                 fh.write("\n")
             count += 1
+    write_diffs(outdir, built)
     print("generated %d traces" % count, file=sys.stderr)
 
 

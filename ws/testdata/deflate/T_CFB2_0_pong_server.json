@@ -20,6 +20,21 @@
     "RFC 7692 6",
     "RFC 6455 5.5"
   ],
+  "rfcMode": {
+    "events": [
+      {
+        "kind": "ctrl",
+        "op": "pong",
+        "t": "event"
+      }
+    ],
+    "frames": [
+      "4282010203040202",
+      "8a8001020304"
+    ],
+    "reachable": true,
+    "terminal": null
+  },
   "side": "server",
   "terminal": null
 }

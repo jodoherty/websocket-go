@@ -25,6 +25,15 @@ properties (make utf8-model) and the machine's wire self-check
       (including a poisoned one) stays in the compressed domain
       (accumulates or completes), never jumping to a plain fragment
       state.
+  P9  the strict layer adds no new outcome shapes: evaluated in rfc
+      mode over the whole table, a cell's rfc terminals stay inside
+      the impl layer's plus the wire-fault 1002 (a pending
+      accumulation the impl layer completes -- the divergence cells,
+      never a new code), every rfc delivery is an impl delivery of the
+      same operation (a COMPLETE wire is one the implementation's
+      decompressor accepts), and the rfc-reachable plain-domain states
+      are exactly the impl-reachable ones (plain frames take the
+      shared impl path in both modes).
   RX  reachability audit: the reachable set is exactly the one the
       alphabet can build under the wire limit -- the plain counts, the
       plain text projection {CLEAN, BROKEN}, and every compressed
@@ -220,11 +229,76 @@ def main():
         if s not in seen:
             failures.append("RX: %s unreachable" % s)
 
+    # P9: the strict layer's outcome shapes. The rfc transition function
+    # is evaluated over the whole table; per cell its terminal shapes
+    # and message deliveries stay inside the impl layer's, with one
+    # escape hatch each direction: a rfc close the impl layer does not
+    # carry there is the divergence 1002 (a pending wire the strict
+    # layer faults); an impl close the rfc layer does not carry there
+    # is likewise 1002 (a wire the impl layer faults that the strict
+    # layer completes and size/UTF-8-checks instead). Every rfc
+    # delivery is an impl delivery of the same operation (a COMPLETE
+    # wire is one the implementation's decompressor accepts), and the
+    # plain-domain reachability is identical (plain frames take the
+    # shared impl path in both modes).
+    def _outcomes(mode):
+        terms, msgs = {}, {}
+        for s in D.STATES:
+            for f in D.FRAME_NAMES:
+                _to, emits, _rfc, _fault = D.trans(s, f, mode)
+                markers = set()
+                for e in emits:
+                    if e.get("t") == "terminal":
+                        markers.add(("close", e["code"]) if "code" in e else ("eof",))
+                if markers:
+                    terms[(s, f)] = markers
+                for e in emits:
+                    if e.get("kind") == "msg":
+                        msgs[(s, f)] = (e.get("kind"), e.get("op"))
+        return terms, msgs
+
+    impl_terms, impl_msgs = _outcomes("impl")
+    rfc_terms, rfc_msgs = _outcomes("rfc")
+    for key in sorted(set(impl_terms) | set(rfc_terms)):
+        i = impl_terms.get(key, set())
+        r = rfc_terms.get(key, set())
+        # the strict layer's only new close is the wire-fault 1002 (a
+        # pending accumulation the impl layer completes); the impl
+        # layer's content-code closes (1002/1007/1009) are kept by rfc
+        # except where that wire fault preempts them.
+        if r - i - {("close", 1002)}:
+            failures.append("P9: (%s, %s) rfc terminals outside the impl layer: %r" % (key[0], key[1], sorted(r - i - {("close", 1002)})))
+        if i - r - {("close", 1002), ("close", 1007), ("close", 1009)}:
+            failures.append("P9: (%s, %s) impl terminals outside the rfc layer: %r" % (key[0], key[1], sorted(i - r - {("close", 1002), ("close", 1007), ("close", 1009)})))
+    for key, sig in rfc_msgs.items():
+        if key not in impl_msgs:
+            failures.append("P9: (%s, %s) delivers in rfc but not in impl" % (key[0], key[1]))
+        elif impl_msgs[key] != sig:
+            failures.append("P9: (%s, %s) delivers %s in impl, %s in rfc" % (key[0], key[1], impl_msgs[key], sig))
+
+    def _reachable(mode):
+        seen_r = {D.IDLE}
+        stack_r = [D.IDLE]
+        while stack_r:
+            s = stack_r.pop()
+            for f in D.FRAME_NAMES:
+                to = D.trans(s, f, mode)[0]
+                if to == D.TERM or to in seen_r:
+                    continue
+                seen_r.add(to)
+                stack_r.append(to)
+        return seen_r
+
+    seen_rfc = _reachable("rfc")
+    for s in [D.IDLE] + D.FGB + D.FGT:
+        if (s in seen_rfc) != (s in seen):
+            failures.append("P9: %s plain reachability differs between modes (impl %s, rfc %s)" % (s, s in seen, s in seen_rfc))
+
     if failures:
         for line in failures:
             print("FAIL", line, file=sys.stderr)
         sys.exit("deflate model check failed (%d)" % len(failures))
-    print("deflate model check: P1, P2, P6, P7, P8, RX, completeness, encoding all pass "
+    print("deflate model check: P1, P2, P6, P7, P8, P9, RX, completeness, encoding all pass "
           "(%d states x %d frames, %d reachable)" % (len(D.STATES), len(D.FRAME_NAMES), len(seen)))
 
 

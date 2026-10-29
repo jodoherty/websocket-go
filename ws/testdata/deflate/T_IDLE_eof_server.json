@@ -12,6 +12,25 @@
   "rfc": [
     "RFC 6455 7.1.5"
   ],
+  "rfcMode": {
+    "events": [],
+    "frames": [
+      ""
+    ],
+    "reachable": true,
+    "terminal": {
+      "outcomes": [
+        {
+          "code": 1006,
+          "mod": "must",
+          "term": "closeErr",
+          "wire": {
+            "kind": "none"
+          }
+        }
+      ]
+    }
+  },
   "side": "server",
   "terminal": {
     "outcomes": [

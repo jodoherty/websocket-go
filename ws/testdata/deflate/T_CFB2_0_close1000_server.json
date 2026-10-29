@@ -21,6 +21,33 @@
     "RFC 7692 6",
     "RFC 6455 5.5.1, 7.4"
   ],
+  "rfcMode": {
+    "events": [
+      {
+        "code": 1000,
+        "kind": "close",
+        "reason": "",
+        "t": "event"
+      }
+    ],
+    "frames": [
+      "4282010203040202",
+      "88820102030402ea"
+    ],
+    "reachable": true,
+    "terminal": {
+      "outcomes": [
+        {
+          "mod": "must",
+          "term": "eof",
+          "wire": {
+            "code": 1000,
+            "kind": "coded"
+          }
+        }
+      ]
+    }
+  },
   "side": "server",
   "terminal": {
     "outcomes": [

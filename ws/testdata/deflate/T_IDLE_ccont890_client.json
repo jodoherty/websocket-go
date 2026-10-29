@@ -12,6 +12,35 @@
   "rfc": [
     "RFC 6455 5.4"
   ],
+  "rfcMode": {
+    "events": [],
+    "frames": [
+      "0003eb0400"
+    ],
+    "reachable": true,
+    "terminal": {
+      "outcomes": [
+        {
+          "code": 1002,
+          "mod": "should",
+          "term": "closeErr",
+          "wire": {
+            "code": 1002,
+            "kind": "coded"
+          }
+        },
+        {
+          "id": "MAY:close-frame-omitted",
+          "mod": "may",
+          "note": "RFC 6455 7.1.7 MAY: omit the Close frame when the error corrupts message state (the peer is unlikely to receive and process it). The implementation sends the SHOULD 1002 frame on these violations instead, uniform with header-level; a regression to a bare teardown would warn under this ID.",
+          "term": "proto",
+          "wire": {
+            "kind": "none"
+          }
+        }
+      ]
+    }
+  },
   "side": "client",
   "terminal": {
     "outcomes": [

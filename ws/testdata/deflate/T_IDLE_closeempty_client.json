@@ -19,6 +19,31 @@
   "rfc": [
     "RFC 6455 5.5.1, 7.4"
   ],
+  "rfcMode": {
+    "events": [
+      {
+        "code": 1005,
+        "kind": "close",
+        "reason": "",
+        "t": "event"
+      }
+    ],
+    "frames": [
+      "8800"
+    ],
+    "reachable": true,
+    "terminal": {
+      "outcomes": [
+        {
+          "mod": "must",
+          "term": "eof",
+          "wire": {
+            "kind": "empty"
+          }
+        }
+      ]
+    }
+  },
   "side": "client",
   "terminal": {
     "outcomes": [

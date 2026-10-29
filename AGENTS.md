@@ -429,7 +429,13 @@ ws/mbt_deflate_test.go model-based validation runner for the RSV1 /
                     this machine replays at zero warnings, because a failed
                     decompression and a decompressed-size overflow are both
                     answered with a Close frame (1002 and 1009) instead of
-                    the RFC 7692 silence they used to be
+                    the RFC 7692 silence they used to be. Each trace also
+                    carries the strict layer's reading of its cell (the
+                    rfcMode block, doc/DEFLATE-MACHINE.md); a cell whose
+                    layers differ names its declared divergence
+                    (model/impl/DIFFERENCES.json), checked against the
+                    machine's divergence allowlist
+                    (ws/testdata/deflate/DIFFS.json)
 ws/deflstream_test.go the DEFLATE stream machine replay (part 1, doc/
                     DEFLATE-STREAM.md): every row of the exhaustive 1-2 byte
                     table (ws/testdata/deflstream/oracle.json, 65,792 rows)
@@ -460,14 +466,19 @@ ws/testdata/closehandshake/
                     divergences)
 ws/testdata/deflate/
                     committed RSV1 / compressed-message traces (JSON): one per
-                    (transition, side) over the 349-state machine; plus
-                    NOTES.json (empty: no accepted divergences)
+                    (transition, side) over the 349-state machine, each
+                    carrying both layers' expectations (the implementation
+                    block, the rfcMode strict block, the divergence field
+                    naming the declared DIFFERENCES.json entry); plus
+                    NOTES.json (empty: no accepted divergences) and
+                    DIFFS.json (the divergence allowlist: the declared
+                    entries the committed traces fire)
 ws/testdata/deflstream/
                     the exhaustive DEFLATE stream table (oracle.json, 65,792
                     rows: every 1-2 byte buffer, implementation layer + RFC
-                    7692 spec layer) and NOTES.json (three accepted MAY
+                    7692 spec layer) and NOTES.json (six accepted MAY
                     leniencies: stream-incomplete, padding-nonzero,
-                    tail-missing)
+                    tail-missing, lit-badcode, dist-too-far, dist-reserved)
 ws/testdata/deflstate/
                     committed DEFLATE state-machine traces (JSON): one per
                     (witness state, variant, side) over the 37 coarse
@@ -546,8 +557,13 @@ model/impl/     the implementation model M_I (doc/MODEL-HYGIENE.md): model/gen/
                 `pinned` flag (strict mode may not remove it), a `status`
                 (active | pending), and `observed:` evidence when the driver is
                 compat (compatibility means third-party peers, not older
-                versions of this library). cmd/modelgate validates the table;
-                the machine-level sweep (make impl-model) is pending
+                versions of this library). cmd/modelgate validates the table
+                and the machine divergence allowlists (ws/testdata/*/DIFFS
+                .json, the ids the committed traces fire); the
+                machine-level sweep (make impl-model, in the gate) covers
+                the reassembly machine (zero difference) and the RSV1
+                machine (the two declared deflate families); the DEFLATE
+                stream machine's overlay is the pending one
 model/cost/     the containment artifact (doc/MODEL-HYGIENE.md): the accounting
                 layer over declared/received bytes, retained scratch, and
                 inflate work; LEDGER.json of accepted envelopes, each naming the
@@ -606,13 +622,22 @@ model/          model-based validation suite (doc/STATES.md): the RFC 6455
                                  states (plain FGB/FGT at limit 6, the 14
                                  (wire, decompressed) compressed pairs x the
                                  10 boundary suffixes, the poisoned states,
-                                 the pending-41 states), 83 frame classes;
-                                 W1-W7 self-check (W6: the part-1
-                                 reference matches the implementation's
-                                 decompress() on deflate_oracle.json,
-                                 every wire the machine can accumulate;
-                                 W7: spec-COMPLETE compliant wires
-                                 deliver the exact payload)
+                                 the pending-41 states), 83 frame classes.
+                                 Two layers over the same states and alphabet:
+                                 the implementation layer (the base dynamics,
+                                 the live trace replay) and the strict rfc
+                                 layer (the RFC 7692 7.2.1 completion, routed
+                                 through the accumulated-wire histories;
+                                 trans carries a mode parameter). W1-W9
+                                 self-check (W6: the part-1 reference matches
+                                 the implementation's decompress() on
+                                 deflate_oracle.json, every wire the machine
+                                 can accumulate; W7: spec-COMPLETE compliant
+                                 wires deliver the exact payload; W8: the
+                                 strict layer's completion outcome is
+                                 history-independent; W9: the M_R/M_I
+                                 difference partition is the declared set,
+                                 with the pinned per-family counts)
                 gen/deflate_stream.py the DEFLATE stream machine (part 1,
                                  doc/DEFLATE-STREAM.md): the spec reference
                                  classifier for permessage-deflate compressed

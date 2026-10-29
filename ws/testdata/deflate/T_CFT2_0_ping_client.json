@@ -20,6 +20,21 @@
     "RFC 7692 6",
     "RFC 6455 5.5"
   ],
+  "rfcMode": {
+    "events": [
+      {
+        "kind": "ctrl",
+        "op": "ping",
+        "t": "event"
+      }
+    ],
+    "frames": [
+      "41020300",
+      "8900"
+    ],
+    "reachable": true,
+    "terminal": null
+  },
   "side": "client",
   "terminal": null
 }

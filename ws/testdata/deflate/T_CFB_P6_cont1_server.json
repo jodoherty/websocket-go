@@ -17,6 +17,9 @@
     "RFC 7692 6.2, RFC 6455 7.1.7",
     "RFC 6455 5.5"
   ],
+  "rfcMode": {
+    "reachable": false
+  },
   "side": "server",
   "terminal": {
     "outcomes": [

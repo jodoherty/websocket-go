@@ -59,11 +59,23 @@ exactly like a plain fragment's) and the DECOMPRESSED total (checked at
 completion, when it is known). The compressed fragment states are the
 (wire, decompressed) pairs the alphabet can accumulate under the wire
 limit; the pair set is closed under the machine's non-fault transitions.
+
+Two layers over these states and alphabet (doc/DEFLATE-MACHINE.md,
+"The strict layer"): the base dynamics are the implementation layer
+(the receiver's decompression semantics, the live trace replay), and
+the rfc layer (trans's mode parameter) is the RFC read strictly: a
+non-final compressed fragment must carry a complete DEFLATE stream, and
+a final frame completes only on the RFC 7692 7.2.1 shape. The rfc
+layer reads a state through its accumulated-wire histories
+(ACC_WIRES); W8/W9 pin that reading, divergence_id names the
+M_R/M_I difference of a cell, and the R1 sweep (make impl-model)
+checks the two layers against each other.
 """
 
 import json
 import os
 import zlib
+from collections import deque
 
 import common as C
 import deflate_stream as DS
@@ -267,7 +279,7 @@ def _stored_wire(chunk):
                   (ln ^ 0xFFFF) & 0xFF, (ln ^ 0xFFFF) >> 8 & 0xFF]) + chunk
 
 
-def emu_decompress(wire):
+def emu_decompress(wire, mode="impl"):
     """The receiver's decompression over wire, via the part-1 reference
     classifier (deflate_stream.impl_decompress): the segment scan (each
     complete stream decodes in order) with the completion tail on the
@@ -275,7 +287,13 @@ def emu_decompress(wire):
     single source of truth. The decompressed bytes on success, None on
     a decompression failure. Runs without the size guard: a chunk is
     either decodable or not, independent of the limit.
-    """
+
+    mode "rfc" is the strict (M_R) reading: the wire must be the RFC
+    7692 7.2.1 shape (spec7692 COMPLETE); the bytes are the spec walk's
+    output, which for a compliant wire is the decompressed payload."""
+    if mode == "rfc":
+        cls, out, _fault = DS.spec7692(wire)
+        return out if cls == DS.COMPLETE else None
     status, value = DS.impl_decompress(wire, 10 ** 9)
     return value if status == DS.OK else None
 
@@ -487,13 +505,19 @@ FAULT_RFC = {
 
 # --- The transition function ---------------------------------------------
 
-def trans(state, frame):
+def trans(state, frame, mode="impl"):
     """One frame step of the machine.
 
     Returns (to_state, emits, rfc, fault) where emits is the list of
     ReadEvent results produced by processing this frame (empty when
     ReadEvent keeps accumulating a fragment), rfc is the citation(s), and
     fault names the rule that fired (None for well-formed steps).
+
+    mode selects the wire layer over the same states and alphabet:
+    "impl" (the default, M_I) classifies a compressed wire by the
+    receiver's decompression; "rfc" (M_R) is the strict RFC 7692 7.2.1
+    reading (the _rfc_ rows below). The plain domain, the header and
+    control rows, and the close rows are mode-independent in both.
 
     Check order per frame (outcome-preserving: every ordering choice lands
     both branches on the same terminal outcome):
@@ -508,6 +532,8 @@ def trans(state, frame):
       5. data / continuation: RSV1 placement (7692 6.1) before message
          structure (6455 5.4) before accumulation/completion.
     """
+    if mode not in ("impl", "rfc"):
+        raise ValueError("unknown mode %r" % (mode,))
     if state == TERM:
         return TERM, [], "terminal-absorbing", None
 
@@ -533,6 +559,8 @@ def trans(state, frame):
     if frame.startswith("close"):
         return C.close_resolution(state, frame)
 
+    if mode == "rfc":
+        return _rfc_data(state, frame)
     return _data(state, frame)
 
 
@@ -767,9 +795,225 @@ def _comp_single(frame):
     return IDLE, [C.msg(mode, b"")], "RFC 7692 6.2", None
 
 
+# --- The strict (M_R) layer ----------------------------------------------
+#
+# The machine's own trans is the implementation layer (M_I): a compressed
+# wire is classified by the receiver's decompression (deflate_stream.
+# impl_decompress, the segment scan with the completion tail). The strict
+# layer (mode "rfc") is the RFC 7692 7.2.1 reading over the same states
+# and alphabet: a non-final fragment must carry a complete DEFLATE stream
+# (a truncated one leaves the message pending, and the decompressed count
+# does not advance -- the pending segment is undecodable until completion),
+# and a final frame completes the message only when the accumulated wire
+# is the 7.2.1 shape (spec7692 COMPLETE); anything else is a decompression
+# failure (1002, RFC 6455 7.1.7), with the size and UTF-8 checks reachable
+# only on a conforming wire. The M_R/M_I difference of this machine is the
+# declared one (the difference table's rsv1 families: DIFF:deflate-
+# malformed-tables, the zlib fixed-block wires the RFC 1951 3.2.6 literal
+# table rejects (the machine's own attribution is W9 in self_check); and
+# DIFF:deflate-stream-incomplete, the pending 0x41 prefix the strict
+# reading keeps repairable where the implementation's segment scan strands
+# it).
+#
+# The states carry the (wire, decompressed) pair; the strict layer
+# re-derives the message-level outcome from the accumulated wire BYTES, so
+# every compressed-domain state needs the concrete accumulation that
+# reaches it: ACC_WIRES is that history per mode (a BFS over (state, acc)
+# from IDLE). A state the alphabet cannot construct in either mode keeps
+# no history: its strict reading treats the accumulated wire as an unknown
+# truncated-stream prefix (the PENDING_FALLBACK bytes, W8).
+
+# An unknown accumulated wire, read strictly: a truncated stream prefix
+# (a dynamic block header that no continuation in this alphabet completes).
+# The w=5/6 instances happen to parse as a stored header with a LEN/NLEN
+# mismatch (len-nlen-mismatch); both faults are the stream-incomplete
+# family (a wire that is not a complete stream).
+PENDING_FALLBACK = 0x41
+
+
+def _acc_wires(mode):
+    """{state: [acc wire bytes ...]}: the concrete accumulated compressed
+    wires reaching each compressed-domain state under `mode` dynamics,
+    in deterministic BFS order. Histories stay non-terminal; a
+    non-final RSV1 start opens the accumulation, continuation frames
+    extend it, and nothing else touches it (a plain data frame in a
+    compressed context faults, so compressed messages are start +
+    continuations only)."""
+    comp_states = set(CFB + CFT + POISON_STATES + P41_STATES)
+    accs = {}
+    queue = deque([(IDLE, b"")])
+    seen = {(IDLE, b"")}
+    while queue:
+        s, w = queue.popleft()
+        if s in comp_states and w not in accs.get(s, ()):
+            accs.setdefault(s, []).append(w)
+        for f in FRAME_NAMES:
+            to, _, _, _ = trans(s, f, mode)
+            if to == TERM:
+                continue
+            fr = FRAMES[f]
+            if s == IDLE and fr["rsv1"] and not fr["fin"] and fr["op"] in (1, 2):
+                w2 = fr["payload"]
+            elif s in comp_states and fr["op"] == 0:
+                w2 = w + fr["payload"]
+            else:
+                w2 = w
+            if (to, w2) in seen:
+                continue
+            seen.add((to, w2))
+            queue.append((to, w2))
+    return accs
+
+
+def _state_acc(state):
+    """The accumulated wire a strict reading uses for `state`: the BFS
+    histories of both modes (the impl ones first, the rfc-only extras
+    after, deterministic order); a state the alphabet cannot construct in
+    either mode falls back to the unknown truncated-stream prefix of its
+    wire count. The reader chooses the most conservative history -- the
+    one whose spec walk has the least output (the most pending reading):
+    a state whose histories classify differently is read as the pending
+    one (W8 pins the reading is history-independent where it matters,
+    i.e. on the completion outcome)."""
+    if state in (IDLE, TERM) or state in FGB or state in FGT:
+        return b""
+    wires = ACC_WIRES.get(state, [])
+    if wires:
+        return min(wires, key=lambda w: (len(DS._walk_stream(w)[1]), w))
+    if state in CFB or state in CFT:
+        _m, w, _d, _b = cparse_frag(state)
+    elif state in POISON_STATES:
+        _m, w = cparse_poison(state)
+    else:
+        _m, w, _d, _b = cparse_p41(state)
+    return bytes([PENDING_FALLBACK]) * w
+
+
+# The BFS runs over trans in BOTH modes, so it is computed after trans
+# is defined (see the module tail). ACC_WIRES: state -> acc wires, impl
+# histories first (the rfc-reachable extras follow, deterministic order).
+ACC_WIRES = {}
+
+
+def _rfc_comp(state, frame):
+    """The strict reading of a continuation in a compressed context
+    (CFB/CFT pair, pending-41, or poisoned state: the strict layer
+    re-derives the message from the accumulated wire, so the pending and
+    poisoned states read as pending pairs)."""
+    f = FRAMES[frame]
+    if state in CFB or state in CFT:
+        mode, wire, _d, _b = cparse_frag(state)
+    elif state in POISON_STATES:
+        mode, wire = cparse_poison(state)
+    else:
+        mode, wire, _d, _b = cparse_p41(state)
+    new_wire = wire + f["plen"]
+    if new_wire > MAXMSG:
+        return TERM, [C.term(1002)], FAULT_RFC["cross-frame-too-big"], "cross-frame-too-big"
+    acc = _state_acc(state) + f["payload"]
+    if not f["fin"]:
+        # A non-final fragment carries a complete stream (RFC 7692 7.2.1);
+        # a truncated one leaves the message pending: the decoded count is
+        # the spec walk's output so far (the pending segment contributes
+        # nothing until completion), re-derived from the wire bytes.
+        _end, out, _extra, _fault = DS._walk_stream(acc)
+        d = min(len(out), MAXMSG + 1)
+        if mode == "binary":
+            return cfrag_state("binary", new_wire, d, None), [], "RFC 7692 7.2.1", None
+        return cfrag_state("text", new_wire, d, U.apply(U.CLEAN, out)), [], "RFC 7692 7.2.1", None
+    cls, out, _fault = DS.spec7692(acc)
+    if cls != DS.COMPLETE:
+        return TERM, [C.term(1002)], "RFC 7692 7.2.1, RFC 6455 7.1.7", "decompress-fail"
+    if len(out) > MAXMSG:
+        return TERM, [C.term(1009)], FAULT_RFC["dec-size"], "dec-size"
+    if mode == "text" and U.apply(U.CLEAN, out) != U.CLEAN:
+        return TERM, [C.term(1007)], FAULT_RFC["dec-utf8"], "dec-utf8"
+    return IDLE, [C.msg(mode, b"")], "RFC 7692 6.2, 7.2.1", None
+
+
+def _rfc_start(frame):
+    """A non-final compressed start from IDLE, strict reading: the
+    accumulation opens with the frame's wire; a truncated stream leaves
+    the message pending."""
+    f = FRAMES[frame]
+    mode = "text" if f["op"] == 1 else "binary"
+    if f["plen"] > MAXMSG:
+        return TERM, [C.term(1002)], FAULT_RFC["cross-frame-too-big"], "cross-frame-too-big"
+    _end, out, _extra, _fault = DS._walk_stream(f["payload"])
+    d = min(len(out), MAXMSG + 1)
+    if mode == "binary":
+        return cfrag_state("binary", f["plen"], d, None), [], "RFC 7692 7.2.1", None
+    return cfrag_state("text", f["plen"], d, U.apply(U.CLEAN, out)), [], "RFC 7692 7.2.1", None
+
+
+def _rfc_single(frame):
+    """A single-frame compressed message from IDLE, strict reading: the
+    7.2.1 shape check on the frame's wire, then the completion checks on
+    the spec walk's output."""
+    f = FRAMES[frame]
+    mode = "text" if f["op"] == 1 else "binary"
+    if f["plen"] > MAXMSG:
+        return TERM, [C.term(1002)], FAULT_RFC["cross-frame-too-big"], "cross-frame-too-big"
+    cls, out, _fault = DS.spec7692(f["payload"])
+    if cls != DS.COMPLETE:
+        return TERM, [C.term(1002)], "RFC 7692 7.2.1, RFC 6455 7.1.7", "decompress-fail"
+    if len(out) > MAXMSG:
+        return TERM, [C.term(1009)], FAULT_RFC["dec-size"], "dec-size"
+    if mode == "text" and U.apply(U.CLEAN, out) != U.CLEAN:
+        return TERM, [C.term(1007)], FAULT_RFC["dec-utf8"], "dec-utf8"
+    return IDLE, [C.msg(mode, b"")], "RFC 7692 6.2, 7.2.1", None
+
+
+def _rfc_data(state, frame):
+    """The strict layer's data/continuation rows: the plain domain is
+    mode-independent (the implementation's own rows), and the compressed
+    context reads through the accumulated wire."""
+    f = FRAMES[frame]
+    op = f["op"]
+    is_cont = op == 0
+    is_start = op in (1, 2)
+    plain_frag = state in FGB or state in FGT
+    comp_frag = state in CFB or state in CFT
+    poisoned = state in POISON_STATES
+    pending41 = state in P41_STATES
+    in_frag = plain_frag or comp_frag or poisoned or pending41
+
+    if f["rsv1"] and is_start:
+        if state == IDLE:
+            if f["fin"]:
+                return _rfc_single(frame)
+            return _rfc_start(frame)
+        return TERM, [C.term(1002)], FAULT_RFC["rsv1-nonfirst"], "rsv1-nonfirst"
+
+    if f["rsv1"] and is_cont:
+        if not in_frag:
+            return TERM, [C.term_proto()], FAULT_RFC["cont-without-start"], "cont-without-start"
+        return TERM, [C.term(1002)], FAULT_RFC["rsv1-nonfirst"], "rsv1-nonfirst"
+
+    if is_start:
+        if in_frag:
+            return TERM, [C.term_proto()], FAULT_RFC["data-while-infrag"], "data-while-infrag"
+        if f["plen"] > MAXMSG:
+            return TERM, [C.term(1002)], FAULT_RFC["frame-too-big"], "frame-too-big"
+        if not f["fin"]:
+            if op == 1:
+                to_boundary = U.apply(U.CLEAN, f["payload"])
+                return C.frag_state("text", f["plen"], to_boundary), [], "RFC 6455 5.4", None
+            return C.frag_state("binary", f["plen"], None), [], "RFC 6455 5.4", None
+        if op == 1 and U.apply(U.CLEAN, f["payload"]) != U.CLEAN:
+            return TERM, [C.term(1007)], FAULT_RFC["utf8-invalid"], "utf8-invalid"
+        return IDLE, [C.msg("text" if op == 1 else "binary", b"")], "RFC 6455 5.5", None
+
+    if not in_frag:
+        return TERM, [C.term_proto()], FAULT_RFC["cont-without-start"], "cont-without-start"
+    if plain_frag:
+        return _plain_cont(state, frame)
+    return _rfc_comp(state, frame)
+
+
 # --- Conformance layer (MUST / SHOULD / MAY) ------------------------------
 
-def should_close(state, frame):
+def should_close(state, frame, mode="impl"):
     """The set of close codes that SHOULD be on the wire for this frame
     step (the RFC 6455 7.1.7 SHOULD, generalized to target sets).
 
@@ -779,7 +1023,13 @@ def should_close(state, frame):
     and on a decompressed size overflow (1002 or 1009 "message too big").
     A peer (or this implementation) MAY omit the frame entirely
     (terminal_outcomes); omitting is a counted, assessable warning.
-    """
+
+    mode "rfc" (the strict reading): a decompression failure can only
+    happen on a non-conforming wire (the 7.2.1 shape violation), so the
+    code is the 7.2.1 protocol error (1002) alone -- the {1002, 1007}
+    ambiguity is the 7692-silence case, an implementation-layer one. The
+    decompressed-size target set is project policy and identical in both
+    modes."""
     if state == TERM:
         return frozenset()
     if frame in HEADER_FAULTS:
@@ -798,12 +1048,14 @@ def should_close(state, frame):
         if frame == "closeempty":
             return frozenset()  # 1005 is resolved but MUST NOT be set on the wire
         return frozenset({1002})
-    _, _, _, fault = trans(state, frame)
+    _, _, _, fault = trans(state, frame, mode)
     if fault is None:
         return frozenset()
     if fault in ("utf8-invalid", "dec-utf8"):
         return frozenset({1007})
     if fault == "decompress-fail":
+        if mode == "rfc":
+            return frozenset({1002})
         return frozenset({1002, 1007})
     if fault == "dec-size":
         return frozenset({1002, 1009})
@@ -829,15 +1081,23 @@ MAY_DECSIZE_NOTE = ("The decompressed payload is bounded by the project's "
                     "frame: the MAY omission.")
 
 
-def terminal_outcomes(state, frame):
+def terminal_outcomes(state, frame, mode="impl"):
     """The SHOULD/MAY/MUST close-frame outcomes for a terminal step.
 
     MUST outcomes are hard (a mismatch fails the test). Each code in the
     SHOULD target set is its own SHOULD outcome (meeting any one raises no
     warning). The MAY (omit the frame) is a counted, assessable warning:
     the stable ID distinguishes the RFC 7692 silences (decompression
-    failure, decompressed size) from the generic 7.1.7 omission."""
-    to, _, _, fault = trans(state, frame)
+    failure, decompressed size) from the generic 7.1.7 omission.
+
+    mode "rfc" (the strict reading): a decompression failure is a 7.2.1
+    wire violation, and the 7.1.7 protocol-error SHOULD close carries the
+    GENERIC 7.1.7 MAY omission (the 7692-specific silence id is the
+    implementation layer's: in the strict reading the failing wire is not
+    a 7692-compliant one, so the failure is a defined protocol error, not
+    a silence). The decompressed-size MAY id is the 7692 silence on the
+    overflow and applies in both modes."""
+    to, _, _, fault = trans(state, frame, mode)
     if to != TERM:
         return []
     if frame == "eof":
@@ -852,10 +1112,13 @@ def terminal_outcomes(state, frame):
         if frame == "closeempty":
             return [C.out("empty", "eof", "must")]
     out = []
-    for code in sorted(should_close(state, frame)):
+    for code in sorted(should_close(state, frame, mode)):
         out.append(C.out(code, "closeErr", "should", code=code, note=C.SHOULD_NOTE))
     if fault == "decompress-fail":
-        out.append(C.out("none", "proto", "may", wid=MAY_DECOMP_ID, note=MAY_DECOMP_NOTE))
+        if mode == "rfc":
+            out.append(C.out("none", "proto", "may", wid=C.MAY_OMIT_ID, note=C.MAY_OMIT_NOTE))
+        else:
+            out.append(C.out("none", "proto", "may", wid=MAY_DECOMP_ID, note=MAY_DECOMP_NOTE))
     elif fault == "dec-size":
         out.append(C.out("none", "proto", "may", wid=MAY_DECSIZE_ID, note=MAY_DECSIZE_NOTE))
     elif fault is not None:
@@ -863,19 +1126,23 @@ def terminal_outcomes(state, frame):
     return out
 
 
-def trace_assertions(frames):
+def trace_assertions(frames, mode="impl"):
     """Replay a frame sequence; return the trace assertions for the final
     (target) step: {"events": [...], "terminal": None | {"outcomes": [...]}}.
 
     The delivered message payload is reconstructed from the context: a
     plain message carries the concatenation of its frames' payloads
-    (RFC 6455 5.4); a compressed message carries the concatenation of its
-    frames' DECOMPRESSED chunks (RFC 7692 6.2). The prefix frames drive
-    the machine to the target state and are non-observable, so only the
-    target step contributes events."""
+    (RFC 6455 5.4); a compressed message carries the concatenation of
+    its frames' DECOMPRESSED chunks (RFC 7692 6.2, mode "impl" -- the
+    implementation's decompression) or, in mode "rfc", the spec walk's
+    output for the 7.2.1-conforming accumulated wire (a strict-mode
+    delivery implies the wire is COMPLETE, so the payload is the spec
+    output). The prefix frames drive the machine to the target state and
+    are non-observable, so only the target step contributes events."""
     state = IDLE
     acc = b""
     cacc = b""
+    cacc_rfc = b""
     for f in frames[:-1]:
         fr = FRAMES[f]
         was_plain = state in FGB or state in FGT
@@ -883,15 +1150,21 @@ def trace_assertions(frames):
         if was_plain:
             acc += fr["payload"]
         if was_comp:
-            ch = chunk_of(f)
-            if ch is not None:
-                cacc += ch
-        to, _, _, _ = trans(state, f)
+            if mode == "impl":
+                ch = chunk_of(f)
+                if ch is not None:
+                    cacc += ch
+            elif fr["op"] == 0:
+                cacc_rfc += fr["payload"]
+        to, _, _, _ = trans(state, f, mode)
         if (not was_plain) and (to in FGB or to in FGT):
             acc = fr["payload"]  # started a plain multi-frame message
         if (not was_comp) and (to in CFB or to in CFT):
-            ch = chunk_of(f)
-            cacc = ch if ch is not None else b""  # started a compressed message
+            if mode == "impl":
+                ch = chunk_of(f)
+                cacc = ch if ch is not None else b""  # started a compressed message
+            else:
+                cacc_rfc = fr["payload"]
         state = to
 
     f = frames[-1]
@@ -901,10 +1174,15 @@ def trace_assertions(frames):
     if was_plain:
         acc += fr["payload"]
     if was_comp:
-        ch = chunk_of(f)
-        if ch is not None:
-            cacc += ch
-    to, emits, _, _ = trans(state, f)
+        if mode == "impl":
+            ch = chunk_of(f)
+            if ch is not None:
+                cacc += ch
+        elif fr["op"] == 0:
+            cacc_rfc += fr["payload"]
+    elif fr["rsv1"] and fr["op"] in (1, 2) and state == IDLE and mode == "rfc":
+        cacc_rfc = fr["payload"]  # a single-frame strict-mode message
+    to, emits, _, _ = trans(state, f, mode)
 
     events = []
     for e in emits:
@@ -913,12 +1191,20 @@ def trace_assertions(frames):
         e = dict(e)
         if e.get("kind") == "msg":
             if was_comp:
-                payload = cacc
+                if mode == "rfc":
+                    _cls, out, _fault = DS.spec7692(cacc_rfc)
+                    payload = (out if out is not None else b"")
+                else:
+                    payload = cacc
             elif was_plain:
                 payload = acc
             elif fr["rsv1"] and fr["op"] in (1, 2):
-                ch = chunk_of(f)
-                payload = ch if ch is not None else b""
+                if mode == "rfc":
+                    _cls, out, _fault = DS.spec7692(cacc_rfc)
+                    payload = (out if out is not None else b"")
+                else:
+                    ch = chunk_of(f)
+                    payload = ch if ch is not None else b""
             else:
                 payload = fr["payload"]
             e["payload"] = payload.hex()
@@ -926,7 +1212,7 @@ def trace_assertions(frames):
 
     terminal = None
     if to == TERM:
-        terminal = {"outcomes": terminal_outcomes(state, f)}
+        terminal = {"outcomes": terminal_outcomes(state, f, mode)}
     return {"events": events, "terminal": terminal}
 
 
@@ -934,6 +1220,81 @@ def encode(frame_name, side):
     """The concrete bytes for one of this machine's frames on a side
     (the reassembly machine's shared wire encoder, this alphabet)."""
     return C.encode_wire(FRAMES[frame_name], side)
+
+
+# The strict layer's accumulated-wire histories (both modes). The impl
+# BFS is exact on its own (the impl rows never read ACC_WIRES); the rfc
+# BFS reads the histories of its from-states, so it iterates to a fixed
+# point: pass k+1's rfc-reachable sets (and the rfc-only acc bytes they
+# carry) feed the table pass k+1 reads. A stable pass means every state
+# the rfc dynamics reaches reads through a history the table already
+# carries, and W8 pins that the reading is history-independent where the
+# outcome depends on it.
+_ACC_IMPL = _acc_wires("impl")
+for _s in STATES:
+    _w = _ACC_IMPL.get(_s)
+    if _w:
+        ACC_WIRES[_s] = list(_w)
+_rfc_pass = None
+_ACC_CONVERGED = False
+for _ in range(8):
+    _rfc = _acc_wires("rfc")
+    _ACC_CONVERGED = _rfc == _rfc_pass
+    if _ACC_CONVERGED:
+        break
+    _rfc_pass = _rfc
+    for _s in STATES:
+        _impl = ACC_WIRES.get(_s, [])
+        _extras = [w for w in _rfc.get(_s, []) if w not in _impl]
+        if _extras:
+            ACC_WIRES[_s] = _impl + _extras
+del _ACC_IMPL, _rfc_pass, _rfc, _s, _w, _impl, _extras
+
+
+# The M_R/M_I difference attribution for this machine: the declared
+# difference table's ids a (state, frame) cell's divergence is explained by. A cell differs
+# only when the accumulated wire the strict layer faults is not the
+# implementation's: the stream-incomplete family (a PREFIX wire the impl
+# completes with its completion tail) is DIFF:deflate-stream-incomplete;
+# the malformed-table family (a wire the RFC 1951 3.2.2/3.2.5/3.2.6
+# reference faults as lit-badcode / len-nlen-mismatch / dist-* but Go's
+# flate decodes) is DIFF:deflate-malformed-tables. W8 pins the rep acc's
+# fault is history-independent where the outcome depends on it.
+_DIVERGENCE_FAULTS = {
+    "stream-incomplete": "DIFF:deflate-stream-incomplete",
+    "lit-badcode": "DIFF:deflate-malformed-tables",
+    "len-nlen-mismatch": "DIFF:deflate-malformed-tables",
+    "dist-too-far": "DIFF:deflate-malformed-tables",
+    "dist-reserved": "DIFF:deflate-malformed-tables",
+    "btype-reserved": "DIFF:deflate-malformed-tables",
+}
+
+
+def divergence_id(state, frame):
+    """The declared difference table's id the (state, frame) cell's M_R/M_I
+    difference is attributed to, or None when the modes agree (both
+    modes' next state and events equal; the rfc citation annotation is
+    metadata, not an outcome). For a differing cell the accumulated wire
+    (the state's rep history plus the frame's payload) faults under
+    spec7692, and the fault family names the entry; a cell whose modes
+    agree attributes nothing (the strict layer reproduces the impl
+    outcome there). W8 pins the rep acc's fault is history-independent
+    where the outcome depends on it.
+    """
+    a = trans(state, frame, "impl")
+    b = trans(state, frame, "rfc")
+    if (a[0], a[1]) == (b[0], b[1]):
+        return None
+    acc = _state_acc(state) + FRAMES[frame]["payload"]
+    if len(acc) > MAXMSG:
+        # the wire fault (the 7th byte past the limit) faults both
+        # layers' completion the same way; the difference, if any, is
+        # the pending reading of the d count -- stream-incomplete family
+        return "DIFF:deflate-stream-incomplete"
+    _cls, _out, fault = DS.spec7692(acc)
+    if fault in _DIVERGENCE_FAULTS:
+        return _DIVERGENCE_FAULTS[fault]
+    raise AssertionError("unattributed rsv1 divergence: %s + %s faults %r" % (state, frame, fault))
 
 
 # --- Self-consistency (the wire-level invariants) -------------------------
@@ -972,6 +1333,19 @@ def self_check():
           truncated empty stored header's first octet, 0x00 or 0x01),
           is COMPLETE under the spec classifier and accepted by the
           receiver's semantics with exactly that payload.
+      W8  strict-layer history independence: every acc wire is the
+          state's wire count, the rfc-reachability fixed point
+          converged, and the completion outcome is history-independent
+          -- for every final frame the limit admits, the spec7692
+          class of acc + frame is identical across all of the state's
+          acc histories (a pending accumulation may read its d through
+          the conservative least-decoded history, but its terminal
+          result must not depend on which history reached the state).
+      W9  the M_R/M_I difference partition: the differing cells split
+          exactly into the declared difference table's families (no
+          unattributed cell, no declared family that fires nowhere),
+          with the pinned per-family counts (991 malformed-table,
+          176 stream-incomplete).
     """
     failures = []
 
@@ -1093,6 +1467,64 @@ def self_check():
                                    st, val, out))
                 break
 
+    # W8: strict-layer history independence on the completion outcome:
+    # a state's acc histories may carry different partial outputs (the
+    # pending decoded bytes), which the rfc d-progress reads through
+    # the conservative representative (the least-decoded history, the
+    # most pending reading -- an intermediate state name, never a
+    # terminal result, since a pending accumulation's size/UTF-8
+    # checks run on the spec walk's full output, not the embedded d).
+    # What must be history-independent is the COMPLETION outcome: the
+    # spec7692 class of acc + fin-frame, for every fin frame the
+    # limit admits, must agree across all of the state's accs (a
+    # COMPLETE-vs-not split there would mean the (wire, decompressed)
+    # pair does not determine the strict terminal result). Also: the
+    # rfc-reachability fixed point must have converged, and every acc
+    # wire must be the state's wire count.
+    fin_frames = [n for n in FRAME_NAMES if FRAMES[n]["fin"] and FRAMES[n]["op"] in (0, 1, 2) and FRAMES[n]["fault"] is None]
+    if not _ACC_CONVERGED:
+        failures.append("W8: the rfc-reachability fixed point did not "
+                        "converge in 8 passes")
+    for s in CFB + CFT + POISON_STATES + P41_STATES:
+        if s in CFB or s in CFT:
+            _m, sw, _d, _b = cparse_frag(s)
+        elif s in POISON_STATES:
+            _m, sw = cparse_poison(s)
+        else:
+            _m, sw, _d, _b = cparse_p41(s)
+        wires = ACC_WIRES.get(s) or [bytes([PENDING_FALLBACK]) * sw]
+        for w in wires:
+            if len(w) != sw:
+                failures.append("W8: %s acc wire %s is %d bytes, state wire %d" % (s, w.hex(), len(w), sw))
+        for i in range(1, len(wires)):
+            for n in fin_frames:
+                p = wires[0] + FRAMES[n]["payload"]
+                if len(p) > MAXMSG:
+                    continue
+                ca = DS.spec7692(p)[0]
+                cb = DS.spec7692(wires[i] + FRAMES[n]["payload"])[0]
+                if ca != cb:
+                    failures.append("W8: %s + %s: accs %s and %s complete differently (%s vs %s)" % (s, n, wires[0].hex(), wires[i].hex(), ca, cb))
+
+    # W9: the M_R/M_I difference partition: the differing (state, frame)
+    # cells split exactly into the declared difference table's families,
+    # with no unattributed cell and no declared family that fires
+    # nowhere. The pinned counts document the partition; a machine change
+    # that moves a cell between families (or off the table) must land
+    # here first.
+    _partition = {}
+    for s in STATES:
+        if s == TERM:
+            continue
+        for f in FRAME_NAMES:
+            _d = divergence_id(s, f)
+            if _d:
+                _partition[_d] = _partition.get(_d, 0) + 1
+    _want = {"DIFF:deflate-malformed-tables": 991, "DIFF:deflate-stream-incomplete": 176}
+    if _partition != _want:
+        failures.append("W9: the rsv1 difference partition is %r, want %r" % (_partition, _want))
+    del _partition, _d, _want
+
     return failures
 
 
@@ -1102,4 +1534,4 @@ if __name__ == "__main__":
         for line in bad:
             print("FAIL", line)
         raise SystemExit("deflate self-check failed (%d)" % len(bad))
-    print("deflate self-check: W1-W7 pass (%d states x %d frames)" % (len(STATES), len(FRAME_NAMES)))
+    print("deflate self-check: W1-W9 pass (%d states x %d frames)" % (len(STATES), len(FRAME_NAMES)))

@@ -16,6 +16,9 @@
     "RFC 7692 6",
     "RFC 6455 5.5"
   ],
+  "rfcMode": {
+    "reachable": false
+  },
   "side": "server",
   "terminal": {
     "outcomes": [

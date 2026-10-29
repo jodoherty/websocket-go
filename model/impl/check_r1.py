@@ -21,7 +21,12 @@ sys.path.insert(0, str(HERE))
 import overlay  # noqa: E402
 
 # machine -> the DIFF ids that rewrite this machine's steps
-ATTRIBUTED = {"common": set()}
+ATTRIBUTED = {
+    "common": set(),
+    # The rsv1 machine's two difference families (pinned by W9 in
+    # deflate.self_check; the witness cells are the sweep's):
+    "deflate": {"DIFF:deflate-malformed-tables", "DIFF:deflate-stream-incomplete"},
+}
 
 
 def main():

@@ -1,0 +1,6 @@
+[
+  {
+    "id": "DIFF:deflate-malformed-tables",
+    "note": "The rsv1 machine's R1 family: a wire the RFC 1951 reference faults as malformed (lit-badcode / len-nlen-mismatch tables) that the implementation decodes and delivers; the strict layer faults it as a decompression failure (1002)."
+  }
+]

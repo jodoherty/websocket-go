@@ -126,6 +126,22 @@ shape; the vocabulary rule is new:
 }
 ```
 
+`ws/testdata/*/DIFFS.json` — accepted **M_R/M_I difference families** (the
+machine-level divergence allowlist): the DIFFERENCES.json ids a machine's
+committed traces fire, each with a note stating what the family is. The id
+vocabulary is imported from the difference table (modelgate fails an id the
+table does not carry, an entry with no note, or a duplicate); the trace
+replayer fires the ids into the ledger and `check_defltraces` enforces both
+directions (an observed id with no entry is an undeclared difference; an
+entry that fires on no committed trace is stale).
+
+```json
+{
+  "id": "DIFF:deflate-stream-incomplete",
+  "note": "The rsv1 machine's R1 family: a pending DEFLATE stream …"
+}
+```
+
 `model/cost/LEDGER.json` — accepted **resource envelopes**. Three are accepted
 today (`ENV:inflate-probe-work`, `ENV:declared-length-alloc`,
 `ENV:retained-inflate-scratch`); the schema's `tests` list is what makes an
@@ -188,9 +204,13 @@ deliberately tolerates what a browser sends, or resolves a mid-frame truncation 
   conformance. R1 (M_I vs M_R) is a *computed* partition of every reachable
   (state, input) into agree / differ-under-a-declared-id, required to match
   `DIFFERENCES.json` in both directions — an undeclared divergence fails, and so
-  does a declared difference the code has outgrown. The sweep is `make impl-model`
-  (pending); `cmd/modelgate` validates the table's integrity meanwhile, so the
-  derived set has something honest to match when it lands.
+  does a declared difference the code has outgrown. The sweep is `make
+  impl-model`, in the gate: the reassembly machine sweeps at zero difference,
+  the RSV1 machine's 1,167 differing cells split into the two declared
+  deflate families; the DEFLATE stream machine's overlay is the pending one.
+  `cmd/modelgate` validates the table's integrity and the machine-level
+  divergence allowlists' vocabulary meanwhile, so the derived set has
+  something honest to match.
 - **Differences are the strictness axes.** `pinned: false` ids are what
   `WithStrictness(RFC)` will refuse; `pinned: true` marks departures security or
   safety requires in both modes, which is why they are not dials. Per-id
@@ -205,4 +225,9 @@ deliberately tolerates what a browser sends, or resolves a mid-frame truncation 
 
 `ws/testdata/*/NOTES.json` stays the mechanism for domains whose M_I overlay does not
 exist yet; those entries migrate into the difference table as their machine gains the
-mode parameter, and new leniencies are recorded here from the start.
+mode parameter, and new leniencies are recorded here from the start. The
+machine-level half of the migration is a divergence allowlist
+(`ws/testdata/*/DIFFS.json`, generated with the machine's traces): the
+DIFFERENCES.json ids that machine's committed traces fire, checked against the
+live connection by the trace replayer and against the table by
+`cmd/modelgate` — shared vocabulary by import, never by copy.

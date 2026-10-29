@@ -17,8 +17,10 @@ Attribution, and why OVERRIDES is sparse today
 The frame-reassembly machine (common.py) has no overrides: every departure in
 DIFFERENCES.json lives somewhere else.
 
-  * the DEFLATE acceptance shapes (DIFF:deflate-*) sit in the RSV1 and stream
-    machines, whose overlay lands next;
+  * the DEFLATE acceptance shapes (DIFF:deflate-*) sit in the RSV1 machine
+    (registered below, its rfc layer is the machine's strict reading: the
+    RFC 7692 7.2.1 completion on the shared states and alphabet) and the
+    stream machine, whose overlay lands next;
   * DIFF:closing-control-writes and DIFF:abrupt-end-1006 are about inputs the
     close-handshake and reassembly alphabets do not yet carry (a peer ping during
     CLOSING, an eof that lands mid-frame), so they are outside M_R's
@@ -39,8 +41,40 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gen"))
 
 import common  # noqa: E402  (the RFC machine, read-only)
+import deflate  # noqa: E402  (the RSV1 machine; its rfc layer is this machine's M_R)
 
-MACHINES = {"common": common}
+
+class _Rsv1:
+    """The rsv1 machine as an overlay machine: its rfc layer (the RFC 7692
+    7.2.1 strict completion on the shared states and alphabet) is the
+    machine's own strict reading, so "rfc" delegates there rather than to
+    a separate gen/ machine. The impl layer (the machine's own dynamics)
+    is reached through the OVERRIDES below: each declared difference
+    rewrites exactly the cells deflate.divergence_id attributes to it,
+    and no other cell is rewritten -- M_I = M_R + the declared set."""
+
+    STATES = deflate.STATES
+    FRAMES = deflate.FRAME_NAMES
+
+    def trans(self, state, frame):
+        return deflate.trans(state, frame, "rfc")
+
+
+def _rsv1_difference(diff_id):
+    """The rewrite for one declared difference family: the cells the
+    machine's attribution names, rewritten to the implementation layer's
+    outcome (the machine's own impl dynamics); every other cell is
+    untouched (the strict reading stands)."""
+
+    def predicate(state, frame, outcome):
+        if deflate.divergence_id(state, frame) == diff_id:
+            return deflate.trans(state, frame, "impl")
+        return None
+
+    return predicate
+
+
+MACHINES = {"common": common, "deflate": _Rsv1()}
 
 # machine -> {DIFF id: predicate over (state, frame, outcome) -> rewritten outcome}
 #
@@ -48,7 +82,12 @@ MACHINES = {"common": common}
 # (to_state, emits, rfc, fault); the rewrite returns the outcome M_I says this
 # library produces. Populating this table is what migrating a NOTES.json entry
 # means in practice.
-OVERRIDES = {}
+OVERRIDES = {
+    "deflate": {
+        "DIFF:deflate-malformed-tables": _rsv1_difference("DIFF:deflate-malformed-tables"),
+        "DIFF:deflate-stream-incomplete": _rsv1_difference("DIFF:deflate-stream-incomplete"),
+    },
+}
 
 
 def trans(machine_name, state, frame, mode):

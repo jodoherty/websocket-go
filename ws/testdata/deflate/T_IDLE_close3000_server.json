@@ -19,6 +19,33 @@
   "rfc": [
     "RFC 6455 5.5.1, 7.4"
   ],
+  "rfcMode": {
+    "events": [
+      {
+        "code": 3000,
+        "kind": "close",
+        "reason": "r",
+        "t": "event"
+      }
+    ],
+    "frames": [
+      "8883010203040aba71"
+    ],
+    "reachable": true,
+    "terminal": {
+      "outcomes": [
+        {
+          "code": 3000,
+          "mod": "must",
+          "term": "closeErr",
+          "wire": {
+            "code": 3000,
+            "kind": "coded"
+          }
+        }
+      ]
+    }
+  },
   "side": "server",
   "terminal": {
     "outcomes": [
