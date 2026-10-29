@@ -18,3 +18,5 @@ e2e/.test/
 # python bytecode (model/gen)
 __pycache__/
 *.pyc
+/modelgate
+/mut
