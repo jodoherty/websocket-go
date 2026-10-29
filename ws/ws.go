@@ -1671,7 +1671,12 @@ func negotiateCompression(groups []string) (string, error) {
 		name, _, _ := strings.Cut(group, ";")
 		name = strings.TrimSpace(name)
 		if !strings.EqualFold(name, extPerMessageDeflate) {
-			return "", fmt.Errorf("%w: unsupported extension %q", errBadExtension, name)
+			// An extension this library does not speak is skipped, not a
+			// failure: RFC 6455 §4.2.2 completes the handshake with no
+			// extension header when the server applies none, and §9.1 puts the
+			// verification of what was accepted on the client. Malformed
+			// permessage-deflate syntax still fails the handshake below.
+			continue
 		}
 		params, err := parseCompressionParams(group)
 		if err != nil {

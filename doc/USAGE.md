@@ -678,16 +678,20 @@ target set the RFC leaves open.
   message. Measured and gated as `ENV:retained-inflate-scratch` (`make cost`). The
   fixed buffers — the 16 KiB bufio pair and the 32 KiB copy scratch — are not
   part of that story: they never grow.
-- **The handshake is strict about extensions and lenient about the HTTP
-  version.** An offer naming an extension this library does not implement fails
-  the handshake, where §9.1 and the §4.2.2 */extensions/* step would let a
-  server ignore it and answer with no extension: a client that asked for
-  compression it will not get is better told at handshake time than after it has
-  built a protocol on the assumption. Conversely an `Upgrade: websocket` request
-  over HTTP/1.0 is accepted (no `ProtoMajor` check), because the mechanism is
-  defined for HTTP/1.1 but a 1.0 client that sends a complete WebSocket handshake
-  is unambiguous. Both are documented in `negotiateCompression` and the upgrade
-  validation.
+- **Unknown extensions are ignored; malformed ones are fatal.** An offer naming
+  an extension this library does not implement is skipped and the handshake
+  completes with no `Sec-WebSocket-Extensions` header — §4.2.2 completes without
+  an extension header when the server applies none, and §9.1 puts the verification
+  of what was accepted on the client — so a client offering a private extension
+  still gets a session, and `permessage-deflate` is negotiated when it appears
+  anywhere else in the same offer. What stays fatal is a `permessage-deflate`
+  offer whose *syntax* is malformed (400): that is the extension whose meaning we
+  would be guessing at, and ambiguity about what the two sides are doing is not
+  something to tolerate (see `doc/COMPATIBILITY.md`: shapes, not meanings). An
+  `Upgrade: websocket` request over HTTP/1.0 is accepted (no `ProtoMajor` check),
+  because a 1.0 client that sends a complete WebSocket handshake is unambiguous;
+  that one is declared as `DIFF:http10-upgrade`. Both rules live in
+  `negotiateCompression` and the upgrade validation.
 
 ## Running
 

@@ -62,18 +62,6 @@
     "notes": "Legacy proxies are the reason to keep this. Strict mode requires 1.1; a deployment that needs the old behaviour opts in rather than everyone paying for it."
   },
   {
-    "id": "DIFF:extension-offer-rejected",
-    "title": "Fail the handshake on an unknown extension offer",
-    "driver": "compat",
-    "pinned": false,
-    "status": "pending",
-    "rfc": "RFC 6455 4.2.2 completes the handshake without any extension header when the server applies none, and 9.1 puts the verification of what was accepted on the client; ignoring an extension the server does not implement is the specified behavior.",
-    "impl": "Today an offer naming an extension this library does not implement fails the handshake. The approved posture is to ignore it and complete with no extension header, so a client offering a private extension can transact.",
-    "observed": [],
-    "needsObservation": true,
-    "notes": "Approved widening, not yet implemented: the change, its tests and mutants are the next commit. Strict mode keeps the refusal, which is what the code does today. The case is primarily RFC-directed permissiveness, so the observation this entry still needs is a matrix row showing a real client offering an extension this library does not implement; if the peer corpus turns out to contain none, the refusal stays the default and this entry closes as strict-only. doc/USAGE.md carries the deviation note until the code lands."
-  },
-  {
     "id": "DIFF:abrupt-end-1006",
     "title": "Resolve every abrupt end to 1006, mid-frame included",
     "driver": "safety",

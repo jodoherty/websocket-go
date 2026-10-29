@@ -429,6 +429,14 @@ func decompressCloseMutations() []mutation {
 				"measured by make cost). Releasing unconditionally pays for every message",
 		},
 		{
+			Name:        "extension-offer-unknown-stops-scan",
+			Pattern:     "continue\n\t\t}\n\t\tparams, err := parseCompressionParams(group)",
+			Replacement: "return \"\", nil\n\t\t}\n\t\tparams, err := parseCompressionParams(group)",
+			Invariant: "an extension we do not speak is skipped, not a verdict: the scan keeps looking for " +
+				"the one we do, so a client that offered a private extension first still gets compression " +
+				"(RFC 6455 4.2.2, 9.1; doc/COMPATIBILITY.md)",
+		},
+		{
 			Name:        "scratch-retain-never",
 			Pattern:     "if used*scratchRetainFactor+scratchRetainFloor <= c.inflateBuf.Cap() {",
 			Replacement: guardDropClause,

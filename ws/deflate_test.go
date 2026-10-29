@@ -285,7 +285,10 @@ func TestDeflateServerNegotiation(t *testing.T) {
 		// identical alternatives, which simply select the first.
 		{offer: "permessage-deflate, permessage-deflate", wantExt: deflateResponseHeader},
 		{offer: "permessage-deflate; client_max_window_bits; client_max_window_bits", wantErr: true},
-		{offer: "x-deflate", wantErr: true},
+		// An extension we do not speak is ignored (§4.2.2, §9.1): the handshake
+		// completes with no extension rather than failing.
+		{offer: "x-deflate", wantExt: ""},
+		{offer: "x-deflate, permessage-deflate", wantExt: deflateResponseHeader},
 		{offer: "permessage-deflate;", wantErr: true},
 	}
 	for _, tc := range cases {
@@ -1140,6 +1143,43 @@ func TestNegotiateCompressionAlternativeOffers(t *testing.T) {
 	}
 	if resp != deflateResponseHeader {
 		t.Fatalf("response = %q, want %q", resp, deflateResponseHeader)
+	}
+}
+
+// TestUnknownExtensionOfferIsIgnored: RFC 6455 §4.2.2 completes the handshake
+// with no extension header when the server applies none, and §9.1 puts the
+// verification of what was accepted on the client. An offer naming an extension
+// this library does not implement is therefore skipped rather than fatal: a
+// client that also asked for a private extension still gets a session, and
+// permessage-deflate is still negotiated when it appears in the same offer.
+// Malformed syntax of the extension we do speak stays a handshake failure.
+func TestUnknownExtensionOfferIsIgnored(t *testing.T) {
+	cases := []struct {
+		name       string
+		offer      string
+		wantStatus int
+		wantExt    string
+	}{
+		{"unknown only", "x-private-ext", http.StatusSwitchingProtocols, ""},
+		{"unknown first", `x-private-ext; q=5, permessage-deflate`, http.StatusSwitchingProtocols, deflateResponseHeader},
+		{"unknown last", "permessage-deflate, x-private-ext", http.StatusSwitchingProtocols, deflateResponseHeader},
+		// The group split is a plain comma split, so a quoted value containing
+		// a comma arrives as two groups; both name extensions we do not speak,
+		// and the handshake still completes with no extension.
+		{"quoted comma in an unknown value", `x-private-ext; a="b,c"`, http.StatusSwitchingProtocols, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, ext := serverExtensionReply(t, tc.offer)
+			if status != tc.wantStatus || ext != tc.wantExt {
+				t.Fatalf("offer %q: status %d ext %q, want %d %q",
+					tc.offer, status, ext, tc.wantStatus, tc.wantExt)
+			}
+		})
+	}
+
+	if status, _ := serverExtensionReply(t, "permessage-deflate; bogus=1"); status != http.StatusBadRequest {
+		t.Fatalf("malformed permessage-deflate offer: status %d, want %d", status, http.StatusBadRequest)
 	}
 }
 
