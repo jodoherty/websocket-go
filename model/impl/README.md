@@ -64,3 +64,25 @@ wire under both modes: M_R validates strict mode, M_I validates the default.
 `ws/testdata/*/NOTES.json` stays the mechanism until the domain it belongs to has
 its M_I overlay; entries then move here as attributed differences rather than
 accepted warnings. New leniencies go into this table from the start.
+
+## Pending: the deflate classifier split
+
+`model/gen/deflate.py` classifies compressed payloads with
+`deflate_stream.impl_decompress` (its own words, lines 272-279), so that machine is
+written at the *implementation's* decompression layer already. Registering it in
+`overlay.MACHINES` with an empty `OVERRIDES` would print `0 differ` and mean
+nothing — M_R and M_I would be one machine, because the leniencies are baked into
+the base rather than overlaid. So:
+
+1. thread `mode` through `deflate.trans` and the trace generator, with `rfc`
+   classifying by `spec7692` (the RFC 7692 7.2.1 shape, already implemented) and
+   `impl` by `impl_decompress`;
+2. the five `MAY:deflate-accept` shapes and the three `deflstream` leniencies then
+   *are* the cells the classifier pair separates, and `ATTRIBUTED["deflate"]`
+   becomes checkable in both directions;
+3. traces carry both modes (the discriminating-trace requirement), so
+   `make deflate-model deflstream deflstate` all re-run against regenerated
+   expectations.
+
+Until then `make impl-model` covers `common` only, and the deflate entries in
+`DIFFERENCES.json` are declared-and-evidenced but not computed.
