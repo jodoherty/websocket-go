@@ -1,7 +1,7 @@
 GOLANGCI ?= golangci-lint
 MBT_IMAGE ?= websocket-go-model:latest
 
-.PHONY: all gate lint staticcheck test race fuzz bench coverage branchcov mcdc model-hygiene model-deletion model-axes utf8-model model model-image mbt-gen mbt-report close-model close-mbt-gen close-report deflate-model defl-gen defl-report deflstream deflstream-gen deflstate deflstate-model deflstate-gen cost cost-gen live mut multiver e2e e2e-h2 e2e-h3 e2e-connect demo certgen
+.PHONY: all gate lint staticcheck test race fuzz bench coverage branchcov mcdc model-hygiene impl-model model-deletion model-axes utf8-model model model-image mbt-gen mbt-report close-model close-mbt-gen close-report deflate-model defl-gen defl-report deflstream deflstream-gen deflstate deflstate-model deflstate-gen cost cost-gen live mut multiver e2e e2e-h2 e2e-h3 e2e-connect demo certgen
 
 # The whole gate: strict lint (all linters), independent staticcheck
 # opinion, and the full test suite under the race detector.
@@ -216,6 +216,9 @@ deflstate-gen:
 # and ledgered separately, never borrowing each other's authority. Static
 # checks only -- no model runs, no container -- so this is the cheapest target
 # in the gate and it runs before the expensive model targets.
+impl-model: ## R1: sweep M_R and M_I, the difference must be exactly the declared one
+	@python3 model/impl/check_r1.py
+
 model-hygiene:
 	go run ./cmd/modelgate
 
