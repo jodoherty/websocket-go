@@ -213,12 +213,14 @@ make cost        # containment: run the Go witnesses model/cost/LEDGER.json name
                 # fails the target rather than matching nothing)
 make model-hygiene # verification-artifact hygiene: the RFC machines stay
                 # standalone; ledgers stay in their own vocabulary; the M_I
-                # difference table stays attributed, evidenced and uniquely named;
-make impl-model  # R1: sweep every (state, frame) of each overlaid machine in
-                # both modes; the computed M_R/M_I difference must equal the
-                # attribution in model/impl/DIFFERENCES.json, in both directions
-                # ledgers keep their vocabularies (cmd/modelgate, static, the
-                # cheapest target in the set)
+                # difference table stays attributed, evidenced and uniquely
+                # named (cmd/modelgate, static, the cheapest target in the set)
+make impl-model  # R1: sweep every cell of each overlaid machine in both
+                # modes (the reassembly grid, the RSV1 grid, the stream
+                # table's 65,792 rows, the state machine's 91 witness
+                # cells); the computed M_R/M_I difference must equal the
+                # attribution in model/impl/DIFFERENCES.json, in both
+                # directions (a static Python sweep; no container)
 make model       # frame-reassembly machine: model properties + trace fidelity
 make close-model # close-handshake machine: model properties + trace fidelity
 make deflate-model # RSV1/compressed-message machine: model properties +
@@ -454,8 +456,11 @@ ws/deflstate_test.go  the DEFLATE state-machine replay (part 2, doc/
                     compressed RawConn on both sides: delivery asserted
                     byte-for-byte, the terminal close codes (wire-side
                     limit 1002, decompression 1002/1009, text UTF-8
-                    1007), and the MAY lenient acceptances counted
-                    against NOTES.json (seven accepted IDs)
+                    1007), the MAY lenient acceptances counted against
+                    NOTES.json (five accepted shapes), and the M_R/M_I
+                    divergence field (a delivery the strict layer does
+                    not classify COMPLETE) fired into the DIFFS.json
+                    diff allowlist
 ws/testdata/mbt/   committed model-based traces (JSON): one per (transition,
                     side); plus NOTES.json, the allowlist of accepted SHOULD/
                     MAY divergences (each with its RFC basis + reason)
@@ -488,6 +493,13 @@ ws/testdata/deflstate/
                     pair; NOTES.json accepts the five MAY
                     deflate-accept shapes that fire (the two
                     close-omitted silences stopped firing when the
+                    compressed path began answering its failures), each
+                    trace carrying the wire it classifies and, when the
+                    delivery is the lenient acceptance the strict layer
+                    does not classify COMPLETE, the divergence field
+                    naming the DIFFERENCES.json entry; plus
+                    DIFFS.json (the diff allowlist: the declared entry
+                    the committed traces fire)
                     compressed path began answering its failures)
 cmd/demo/       demo TLS server: /ws/echo, /ws/bearer, /ws/mtls, /ws/goodbye, /certinfo
 cmd/certgen/    generates the throwaway CA / server / client certificates
@@ -560,10 +572,12 @@ model/impl/     the implementation model M_I (doc/MODEL-HYGIENE.md): model/gen/
                 versions of this library). cmd/modelgate validates the table
                 and the machine divergence allowlists (ws/testdata/*/DIFFS
                 .json, the ids the committed traces fire); the
-                machine-level sweep (make impl-model, in the gate) covers
-                the reassembly machine (zero difference) and the RSV1
-                machine (the two declared deflate families); the DEFLATE
-                stream machine's overlay is the pending one
+                machine-level sweep (make impl-model, in the gate)
+                covers the reassembly machine (zero difference), the RSV1
+                machine (the two declared deflate families), the DEFLATE
+                stream table (its four lenient-acceptance families,
+                attributed by spec fault), and the state machine's
+                witness traces (the odd-shapes entry)
 model/cost/     the containment artifact (doc/MODEL-HYGIENE.md): the accounting
                 layer over declared/received bytes, retained scratch, and
                 inflate work; LEDGER.json of accepted envelopes, each naming the
@@ -649,10 +663,13 @@ model/          model-based validation suite (doc/STATES.md): the RFC 6455
                                  spec7692 (the RFC 7692 7.2.1 compliant
                                  shape: stream + truncated empty stored
                                  tail); plus the exhaustive table generator
-                gen/check_deflstreamprops.py the stream self-check (A-H):
+                gen/check_deflstreamprops.py the stream self-check (A-I):
                                  the RFC's worked examples and tables, the
-                                 7.2.1 shape, and exhaustive agreement with
-                                 the committed decompression oracle
+                                 7.2.1 shape, exhaustive agreement with
+                                 the committed decompression oracle, and
+                                 the M_R/M_I difference partition of the
+                                 stream table (the pinned per-family
+                                 counts)
                 gen/deflate_state.py the streaming DEFLATE state machine
                                  (part 2, doc/DEFLATE-STREAM.md): the
                                  byte-granular decoder configuration
@@ -673,7 +690,9 @@ model/          model-based validation suite (doc/STATES.md): the RFC 6455
                                  witness states x frame variants, the
                                  expectations from the reference
                                  classifier, the machine cross-checked
-                                 on every wire -> ws/testdata/deflstate/
+                                 on every wire, plus the divergence
+                                 field and the DIFFS.json diff
+                                 allowlist -> ws/testdata/deflstate/
                 gen/deflate_oracle.json the decompression oracle: the
                                  implementation's decompress() on all 1,531
                                  alphabet accumulations up to the limit

@@ -1,5 +1,8 @@
 {
  "desc": "wire (empty)",
+ "divergence": {
+  "id": "DIFF:deflate-odd-shapes"
+ },
  "events": [
   {
    "kind": "msg",
@@ -28,5 +31,6 @@
    "mod": "may",
    "note": "the wire is prefix (empty); the implementation decodes it anyway and delivers the message -- a lenient parse the RFC does not require"
   }
- ]
+ ],
+ "wire": ""
 }

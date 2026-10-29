@@ -17,10 +17,14 @@ Attribution, and why OVERRIDES is sparse today
 The frame-reassembly machine (common.py) has no overrides: every departure in
 DIFFERENCES.json lives somewhere else.
 
-  * the DEFLATE acceptance shapes (DIFF:deflate-*) sit in the RSV1 machine
-    (registered below, its rfc layer is the machine's strict reading: the
-    RFC 7692 7.2.1 completion on the shared states and alphabet) and the
-    stream machine, whose overlay lands next;
+  * the DEFLATE acceptance shapes (DIFF:deflate-*) sit in the RSV1
+    machine (registered below, its rfc layer is the machine's strict
+    reading: the RFC 7692 7.2.1 completion on the shared states and
+    alphabet), the stream table (the spec classifier against the
+    implementation's decompression loop over the committed exhaustive
+    1-2 byte domain, its lenient acceptances attributed by spec fault),
+    and the state machine's committed witnesses (the trace-domain
+    lenient acceptances, attributed to the odd-shapes entry);
   * DIFF:closing-control-writes and DIFF:abrupt-end-1006 are about inputs the
     close-handshake and reassembly alphabets do not yet carry (a peer ping during
     CLOSING, an eof that lands mid-frame), so they are outside M_R's
@@ -42,6 +46,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gen"))
 
 import common  # noqa: E402  (the RFC machine, read-only)
 import deflate  # noqa: E402  (the RSV1 machine; its rfc layer is this machine's M_R)
+import deflate_stream  # noqa: E402  (the stream classifiers; the table machine's layers)
+import gen_deflstatetraces  # noqa: E402  (the state machine's committed witness traces)
 
 
 class _Rsv1:
@@ -74,7 +80,119 @@ def _rsv1_difference(diff_id):
     return predicate
 
 
-MACHINES = {"common": common, "deflate": _Rsv1()}
+class _DeflStream:
+    """The DEFLATE stream classifier as an overlay machine: the cells
+    are the buffers of the committed exhaustive table (every 1-2 byte
+    buffer at the machine's maxMessageSize), not (state, frame) steps.
+    The rfc reading is spec7692 (the RFC 7692 7.2.1 classification),
+    the impl reading is impl_decompress (the receiver's decompression
+    loop). The outcome normalizes to (accepts, payload) so a
+    rejection's close code (a concern of the frame machines above)
+    never masquerades as a difference: the difference is exactly the
+    lenient acceptances, the rows the implementation accepts that the
+    strict layer does not classify COMPLETE."""
+
+    MAX_LEN = 2
+    MAX_MSG = 6
+    FRAMES = ["wire"]
+
+    def __init__(self):
+        states = []
+        for n in range(1, self.MAX_LEN + 1):
+            for v in range(1 << (n * 8)):
+                states.append(v.to_bytes(n, "little").hex())
+        self.STATES = states
+
+    def trans(self, state, frame):
+        _cls, out, _fault = deflate_stream.spec7692(bytes.fromhex(state))
+        if _cls == deflate_stream.COMPLETE:
+            return (True, out.hex())
+        return (False, None)
+
+
+def _deflstream_difference(diff_id):
+    """The rewrite for one declared difference family at the stream
+    table: the buffers deflate_stream.divergence_id attributes to it,
+    rewritten to the implementation layer's acceptance (the payload it
+    decodes); every other buffer is untouched (the strict reading
+    stands)."""
+
+    def predicate(state, frame, outcome):
+        buf = bytes.fromhex(state)
+        if deflate_stream.divergence_id(buf, _DeflStream.MAX_MSG) == diff_id:
+            _status, value = deflate_stream.impl_decompress(buf, _DeflStream.MAX_MSG)
+            return (True, value.hex())
+        return None
+
+    return predicate
+
+
+_DSTATE_TRACES = None
+
+
+class _DeflState:
+    """The DEFLATE state machine's committed witnesses as overlay cells:
+    one cell per (witness, variant) trace pair (the machine's own trace
+    domain; both sides of a pair carry identical expectations, so the
+    server-side id is the cell). The rfc reading is spec7692 on the
+    accumulated wire, the impl reading is the trace's delivery
+    expectation (impl_decompress under the machine's maxMessageSize).
+    The outcome normalizes to (delivered, payload) so the terminal
+    close codes (the 1002 / 1009 / 1007 machine-level terminals, pinned
+    by the traces' outcome blocks) never masquerade as differences: the
+    difference is exactly the lenient acceptances, the deliveries the
+    strict layer does not classify COMPLETE (the odd-shapes entry)."""
+
+    FRAMES = ["wire"]
+
+    def __init__(self):
+        traces = _deflstate_traces()
+        self.STATES = sorted(tid for tid in traces if tid.endswith("_server"))
+
+    def trans(self, state, frame):
+        tr = _deflstate_traces()[state]
+        cls, out, _fault = deflate_stream.spec7692(bytes.fromhex(tr["wire"]))
+        if cls == deflate_stream.COMPLETE:
+            return (True, out.hex())
+        return (False, None)
+
+
+def _deflstate_traces():
+    """The committed deflstate witness traces (the machine's own
+    generator, run in memory and cached: its Q1 cross-checks execute on
+    the way in, so a drift in the generators raises rather than
+    silently producing an overlay)."""
+    global _DSTATE_TRACES
+    if _DSTATE_TRACES is None:
+        _DSTATE_TRACES = gen_deflstatetraces.gen()
+    return _DSTATE_TRACES
+
+
+def _deflstate_difference(diff_id):
+    """The rewrite for the declared difference family at the state
+    machine: the witness cells whose trace carries the attribution
+    (delivered although the strict layer does not classify the wire
+    COMPLETE), rewritten to the implementation layer's delivery
+    outcome; every other cell is untouched (the strict reading
+    stands)."""
+
+    def predicate(state, frame, outcome):
+        tr = _deflstate_traces()[state]
+        if tr.get("divergence", {}).get("id") != diff_id:
+            return None
+        payload = next((e["payload"] for e in tr["events"]
+                        if e["kind"] == "msg"), None)
+        if payload is None:
+            raise AssertionError(
+                "cell %s attributed to %s but delivers no message"
+                % (state, diff_id))
+        return (True, payload)
+
+    return predicate
+
+
+MACHINES = {"common": common, "deflate": _Rsv1(), "deflstream": _DeflStream(),
+            "deflstate": _DeflState()}
 
 # machine -> {DIFF id: predicate over (state, frame, outcome) -> rewritten outcome}
 #
@@ -86,6 +204,15 @@ OVERRIDES = {
     "deflate": {
         "DIFF:deflate-malformed-tables": _rsv1_difference("DIFF:deflate-malformed-tables"),
         "DIFF:deflate-stream-incomplete": _rsv1_difference("DIFF:deflate-stream-incomplete"),
+    },
+    "deflstream": {
+        "DIFF:deflate-malformed-tables": _deflstream_difference("DIFF:deflate-malformed-tables"),
+        "DIFF:deflate-padding-nonzero": _deflstream_difference("DIFF:deflate-padding-nonzero"),
+        "DIFF:deflate-stream-incomplete": _deflstream_difference("DIFF:deflate-stream-incomplete"),
+        "DIFF:deflate-tail-missing": _deflstream_difference("DIFF:deflate-tail-missing"),
+    },
+    "deflstate": {
+        "DIFF:deflate-odd-shapes": _deflstate_difference("DIFF:deflate-odd-shapes"),
     },
 }
 

@@ -581,6 +581,54 @@ def spec7692(buf):
     return MALFORMED, None, "tail-shape"
 
 
+# The M_R/M_I difference attribution for the stream machine: the spec
+# fault family of a buffer the implementation accepts but the strict
+# layer does not classify COMPLETE is named by the spec fault. The
+# pending families (a stream that never reaches its final block) are
+# the stream-incomplete entry; the table/header faults (what the RFC
+# 1951 3.2.2/3.2.5/3.2.6 reference faults that Go's flate decodes) are
+# the malformed-tables entry; the tail families (a missing or wrong
+# 7.2.1 tail octet) are the tail-missing and padding-nonzero entries.
+_TABLE_DIVERGENCE_FAULTS = {
+    "stream-incomplete": "DIFF:deflate-stream-incomplete",
+    "empty": "DIFF:deflate-stream-incomplete",
+    "lit-badcode": "DIFF:deflate-malformed-tables",
+    "len-nlen-mismatch": "DIFF:deflate-malformed-tables",
+    "dist-too-far": "DIFF:deflate-malformed-tables",
+    "dist-reserved": "DIFF:deflate-malformed-tables",
+    "btype-reserved": "DIFF:deflate-malformed-tables",
+    "padding-nonzero": "DIFF:deflate-padding-nonzero",
+    "tail-missing": "DIFF:deflate-tail-missing",
+    "tail-shape": "DIFF:deflate-tail-missing",
+}
+
+
+_DIV_CACHE = {}
+
+
+def divergence_id(buf, max_msg=6, _cache=_DIV_CACHE):
+    """The declared difference table's id the buffer's M_R/M_I
+    difference is attributed to, or None when the layers agree. A
+    buffer differs only when the implementation accepts it and the
+    strict layer does not classify it COMPLETE (a COMPLETE buffer is
+    always accepted: the W6/W7 bridge); the spec fault names the
+    family. The machine's maxMessageSize is 6 (the table's
+    instantiation). Memoized: the R1 sweep calls it once per cell of
+    the 65,792-buffer domain."""
+    key = (buf, max_msg)
+    cached = _cache.get(key)
+    if cached is not None:
+        return cached
+    status, _value = impl_decompress(buf, max_msg)
+    _cls, _out, fault = spec7692(buf)
+    if status != OK or _cls == COMPLETE:
+        _cache[key] = None
+        return None
+    diff = _TABLE_DIVERGENCE_FAULTS[fault]
+    _cache[key] = diff
+    return diff
+
+
 def gen_table(path, max_len, max_msg=6):
     """Write the exhaustive table for all buffers of length 1..max_len:
     each row is [buffer hex, impl status, impl value hex or fault, spec

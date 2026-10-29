@@ -130,10 +130,13 @@ shape; the vocabulary rule is new:
 machine-level divergence allowlist): the DIFFERENCES.json ids a machine's
 committed traces fire, each with a note stating what the family is. The id
 vocabulary is imported from the difference table (modelgate fails an id the
-table does not carry, an entry with no note, or a duplicate); the trace
-replayer fires the ids into the ledger and `check_defltraces` enforces both
-directions (an observed id with no entry is an undeclared difference; an
-entry that fires on no committed trace is stale).
+table does not carry, an entry with no note, or a duplicate); the machine's
+trace replayer fires the ids into the ledger, and the machine's trace
+checker or R1 sweep enforces both directions (an observed id with no entry
+is an undeclared difference; an entry that fires on no committed trace is
+stale). The stream table's partition (no trace files: the committed table
+is the domain) is pinned by check_deflstreamprops I instead of a trace
+checker.
 
 ```json
 {

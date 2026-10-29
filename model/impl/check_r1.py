@@ -26,6 +26,15 @@ ATTRIBUTED = {
     # The rsv1 machine's two difference families (pinned by W9 in
     # deflate.self_check; the witness cells are the sweep's):
     "deflate": {"DIFF:deflate-malformed-tables", "DIFF:deflate-stream-incomplete"},
+    # The stream table's four families (pinned by the I self-check in
+    # check_deflstreamprops; the witnesses are the table rows):
+    "deflstream": {"DIFF:deflate-malformed-tables", "DIFF:deflate-padding-nonzero",
+                   "DIFF:deflate-stream-incomplete", "DIFF:deflate-tail-missing"},
+    # The state machine's trace domain: the lenient acceptances its
+    # committed witnesses fire (the odd-shapes entry; the five shape
+    # names are that entry's observed shapes, pinned by the deflstate
+    # ledger and the DIFFS.json allowlist):
+    "deflstate": {"DIFF:deflate-odd-shapes"},
 }
 
 
@@ -42,7 +51,7 @@ def main():
         for diff_id in sorted(computed - expected):
             failures.append("%s: %s fires but is not attributed to this machine" % (machine_name, diff_id))
         for diff_id in sorted(expected - computed):
-            failures.append("%s: %s is declared but no (state, frame) cell produces it" % (machine_name, diff_id))
+            failures.append("%s: %s is declared but no cell produces it" % (machine_name, diff_id))
         for diff_id in sorted(computed):
             if diff_id not in declared:
                 failures.append("%s: %s is not in DIFFERENCES.json" % (machine_name, diff_id))

@@ -21,5 +21,6 @@
  ],
  "side": "client",
  "terminal": null,
- "warnings": []
+ "warnings": [],
+ "wire": "130000"
 }

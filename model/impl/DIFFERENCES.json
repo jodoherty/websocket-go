@@ -9,7 +9,7 @@
     "impl": "Delivered anyway: the accumulated bytes are decoded and the message is handed to the application, with the completion tail synthesised (deflateTailBytes) so the strict decoder can finish. The RFC-strict model treats it as a decompression failure.",
     "observed": [],
     "needsObservation": true,
-    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json; the third-party peer and version must be cited there before this entry stops being needs_observation. Also the rsv1 machine's R1 family: ws/testdata/deflate/DIFFS.json counts the 176 sweep cells the strict layer faults as a pending stream and the implementation completes. Strict mode refuses it."
+    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json; the third-party peer and version must be cited there before this entry stops being needs_observation. Also the R1 family of two machines: the rsv1 machine's 176 sweep cells (ws/testdata/deflate/DIFFS.json) and the stream table's 5126 rows (check_deflstreamprops I, ws/testdata/deflstream/oracle.json); the state machine's witness deliveries carry it inside the odd-shapes entry. Strict mode refuses it."
   },
   {
     "id": "DIFF:deflate-padding-nonzero",
@@ -21,7 +21,7 @@
     "impl": "Padding bits are ignored when the codes around them decode; the message is delivered.",
     "observed": [],
     "needsObservation": true,
-    "notes": "One of the accepted MAY leniencies in ws/testdata/deflstream/NOTES.json. Strict mode refuses it."
+    "notes": "One of the accepted MAY leniencies in ws/testdata/deflstream/NOTES.json; the stream table's I partition counts its 51 rows (check_deflstreamprops I). The state machine's witness deliveries carry it inside the odd-shapes entry. Strict mode refuses it."
   },
   {
     "id": "DIFF:deflate-tail-missing",
@@ -33,7 +33,7 @@
     "impl": "Decodes without the tail, and accepts a tail that is not the prescribed octet pair. doc/CONFIDENCE.md records that interop forced this choice.",
     "observed": [],
     "needsObservation": true,
-    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json; cite the peer and version, or move this to strict-only acceptance. Strict mode refuses it."
+    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json (the stream table's I partition counts its single tail-missing row); the state machine's tail-shape witness deliveries carry the shape inside the odd-shapes entry. Cite the peer and version, or move this to strict-only acceptance. Strict mode refuses it."
   },
   {
     "id": "DIFF:deflate-odd-shapes",
@@ -44,10 +44,11 @@
     "rfc": "RFC 1951 and RFC 7692 between them name the conforming shapes; the five below are decodable but not conforming, and RFC 7692 6.2 names no behavior for any decompression failure at all.",
     "impl": "All five decode and deliver their payload rather than failing the connection.",
     "observed": [
-      "ws/testdata/deflstate/NOTES.json (the five accepted MAY:deflate-accept shape IDs)"
+      "ws/testdata/deflstate/NOTES.json (the five accepted MAY:deflate-accept shape IDs)",
+      "ws/testdata/deflstate/DIFFS.json (the state machine's R1 family: the 24 witness cells the strict layer faults and the implementation delivers, the overlay's deflstate sweep)"
     ],
     "needsObservation": false,
-    "notes": "The strict mode axis CompressionShapes. The per-shape witnesses are the deflstate traces named in that ledger."
+    "notes": "The strict mode axis CompressionShapes. The per-shape witnesses are the deflstate traces named in that ledger; the overlay's deflstate sweep (make impl-model) attributes the 24 witness deliveries to this entry over the machine's trace domain, in both directions."
   },
   {
     "id": "DIFF:deflate-malformed-tables",
@@ -60,7 +61,8 @@
     "observed": [
       "ws/testdata/deflstream/NOTES.json (the accepted MAY:deflate-accept lit-badcode, dist-too-far, dist-reserved shapes)",
       "ws/testdata/deflstate/NOTES.json (the accepted MAY:deflate-accept:lit-badcode shape)",
-      "ws/testdata/deflate/DIFFS.json (the rsv1 machine's R1 sweep: the 991 cells the strict layer faults and the implementation delivers)"
+      "ws/testdata/deflate/DIFFS.json (the rsv1 machine's R1 sweep: the 991 cells the strict layer faults and the implementation delivers)",
+      "ws/testdata/deflstream/oracle.json (the stream table's I partition: the 198 rows attributed by spec fault, check_deflstreamprops I)"
     ],
     "needsObservation": true,
     "notes": "The per-shape witnesses are the ledger entries cited above; the RSV1 machine's own cells are the R1 sweep's, counted in ws/testdata/deflate/DIFFS.json. Strict mode refuses them (the rfc layer's 1002); a third-party citation of a peer that emits one of these shapes must land in the ledgers before this entry stops being needs_observation."

@@ -1,5 +1,8 @@
 {
  "desc": "wire 40",
+ "divergence": {
+  "id": "DIFF:deflate-odd-shapes"
+ },
  "events": [
   {
    "kind": "ctrl",
@@ -35,5 +38,6 @@
    "mod": "may",
    "note": "the wire is prefix (stream-incomplete); the implementation decodes it anyway and delivers the message -- a lenient parse the RFC does not require"
   }
- ]
+ ],
+ "wire": "40"
 }

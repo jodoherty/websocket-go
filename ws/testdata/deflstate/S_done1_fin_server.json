@@ -20,5 +20,6 @@
  ],
  "side": "server",
  "terminal": null,
- "warnings": []
+ "warnings": [],
+ "wire": "130000"
 }

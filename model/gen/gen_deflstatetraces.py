@@ -64,6 +64,14 @@ Trace families (one file each, both sides):
                         the only fault class that no witness wire
                         fires.
 
+The M_R/M_I difference (the overlay's deflstate sweep): a trace whose
+implementation layer delivers a wire the strict layer does not classify
+COMPLETE carries a divergence field naming DIFF:deflate-odd-shapes --
+the five odd shapes the MAY:deflate-accept ledger names (empty,
+stream-incomplete, tail-shape, padding-nonzero, lit-badcode) are the
+declared entry's observed shapes. The committed DIFFS.json is the
+diff allowlist over those fields.
+
 The witness states (gen_deflstatemodel.witnesses) cover every coarse
 (phase, output) class the cross-check proved reachable.
 """
@@ -201,12 +209,19 @@ def build(tid, side, frames, wirebytes, op=2):
         "desc": "wire %s" % (wirebytes.hex() or "(empty)"),
         "rfc": ["RFC 7692 6.2", "RFC 7692 7.2.1"],
         "frames": [f.hex() for f in wire(frames, side)],
+        "wire": wirebytes.hex(),
         "events": events,
         "terminal": terminal,
         "warnings": warnings,
     }
     if events and op == 1:
         tr["rfc"].append("RFC 6455 5.6")
+    if warnings:
+        # The M_R/M_I difference: the delivery above is the lenient
+        # acceptance the strict layer does not classify COMPLETE; the
+        # declared family is the odd-shapes entry (the five shapes
+        # this machine's ledger names are its observed shapes).
+        tr["divergence"] = {"id": "DIFF:deflate-odd-shapes"}
     return tr
 
 
@@ -353,6 +368,31 @@ def gen():
     return traces
 
 
+def write_diffs(out_dir, traces):
+    """The diff allowlist over the traces' divergence fields (the
+    overlay's deflstate sweep attributes every delivery the strict
+    layer does not classify COMPLETE to the odd-shapes entry): the
+    entry fires when at least one trace carries the attribution."""
+    fired = any("divergence" in tr for tr in traces.values())
+    entries = []
+    if fired:
+        entries = [{"id": "DIFF:deflate-odd-shapes",
+                    "note": "The deflstate machine's R1 family: a wire "
+                            "the RFC 7692 7.2.1 reading does not "
+                            "classify COMPLETE (the five odd shapes the "
+                            "MAY:deflate-accept ledger names: empty, "
+                            "stream-incomplete, tail-shape, "
+                            "padding-nonzero, lit-badcode -- "
+                            "ws/testdata/deflstate/NOTES.json) that "
+                            "the implementation's completion tail "
+                            "decodes and delivers; the strict layer "
+                            "faults the wire, the implementation layer "
+                            "accepts it."}]
+    with open(os.path.join(out_dir, "DIFFS.json"), "w") as fh:
+        json.dump(entries, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+
+
 def main():
     out_dir = sys.argv[1] if len(sys.argv) > 1 else "ws/testdata/deflstate"
     os.makedirs(out_dir, exist_ok=True)
@@ -362,6 +402,7 @@ def main():
         with open(path, "w") as fh:
             json.dump(traces[tid], fh, indent=1, sort_keys=True)
             fh.write("\n")
+    write_diffs(out_dir, traces)
     print("%d traces in %s" % (len(traces), out_dir))
 
 

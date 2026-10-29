@@ -1,5 +1,8 @@
 {
  "desc": "wire 131010100000",
+ "divergence": {
+  "id": "DIFF:deflate-odd-shapes"
+ },
  "events": [
   {
    "kind": "msg",
@@ -27,5 +30,6 @@
    "mod": "may",
    "note": "the wire is malformed (padding-nonzero); the implementation decodes it anyway and delivers the message -- a lenient parse the RFC does not require"
   }
- ]
+ ],
+ "wire": "131010100000"
 }

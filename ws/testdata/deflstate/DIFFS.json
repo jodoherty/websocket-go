@@ -1,0 +1,6 @@
+[
+ {
+  "id": "DIFF:deflate-odd-shapes",
+  "note": "The deflstate machine's R1 family: a wire the RFC 7692 7.2.1 reading does not classify COMPLETE (the five odd shapes the MAY:deflate-accept ledger names: empty, stream-incomplete, tail-shape, padding-nonzero, lit-badcode -- ws/testdata/deflstate/NOTES.json) that the implementation's completion tail decodes and delivers; the strict layer faults the wire, the implementation layer accepts it."
+ }
+]

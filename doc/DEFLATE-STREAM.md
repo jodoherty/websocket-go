@@ -283,8 +283,9 @@ only frame that decompresses:
     RFC's literal fixed table does not define, an empty payload)
     fires
     MAY:deflate-accept:<shape> -- the lenient completion is
-    counted, not excused. NOTES.json accepts the seven distinct
-    IDs that fire.
+    counted, not excused. NOTES.json accepts the five distinct
+    IDs that fire (empty, stream-incomplete, tail-shape,
+    padding-nonzero, lit-badcode).
   * the fixed-table deviation at payload level: a wire the spec
     class names COMPLETE can still be delivered with a payload the
     spec does not decode -- e.g. the done-1 / text-utf8 witness
@@ -320,6 +321,47 @@ observable at the frame level -- no per-frame decompression -- so
 the traces pin the frame-level contract (delivery, terminal codes,
 the ledger) while the Q1-Q5 checks pin the byte-level machine.
 
+A delivery the strict layer does not classify COMPLETE also carries
+the M_R/M_I difference: the trace's divergence field names the
+model/impl/DIFFERENCES.json entry (DIFF:deflate-odd-shapes) and the
+Go replay fires it into the diff allowlist (ws/testdata/deflstate/
+DIFFS.json, generated with the traces).
+
+## M_I overlay and the difference partition (make impl-model)
+
+Both layers of the machine are registered in the implementation-model
+overlay (model/impl/overlay.py) and their computed M_R/M_I difference
+is swept in the gate (make impl-model; the check_r1 both-directions
+rule):
+
+- The stream table's cells are the committed exhaustive 1-2 byte
+  domain (the machine's maxMessageSize 6): the rfc reading is the
+  reference classifier (spec7692), the impl reading the
+  implementation's decompression loop (impl_decompress). The outcome
+  normalizes to (accepts, payload) so a rejection's close code (the
+  frame machines' concern) never masquerades as a difference: the
+  difference is exactly the lenient acceptances -- the 5,376 rows the
+  implementation accepts that the reference does not classify COMPLETE
+  (5,126 pending streams, 198 malformed tables, 51 non-zero padding,
+  1 missing tail) -- and deflate_stream.divergence_id attributes each
+  to the declared family its spec fault names. check_deflstreamprops
+  I pins the partition over the committed table's rows; the
+  families are the declared difference table's entries.
+- The state machine's cells are its committed witness traces (91
+  (witness, variant) pairs; both sides of a pair carry identical
+  expectations, so the server-side id is the cell). A delivery the
+  strict layer does not classify COMPLETE is a difference -- 24 of
+  the 91 cells -- attributed to DIFF:deflate-odd-shapes, the entry
+  whose five shapes (empty, stream-incomplete, tail-shape,
+  padding-nonzero, lit-badcode) are exactly what the ledger above
+  accepts.
+
+The committed traces carry the diff allowlist (ws/testdata/deflstate/
+DIFFS.json, generated alongside them): the Go replay fires observed
+differences into the ledger (a DIFFS.json entry no trace fires is
+stale), and the model pins the attribution in both directions (the
+sweep). An observed difference is a declared one.
+
 ## Running it
 
 ```
@@ -330,6 +372,8 @@ make deflstate        # part 2 self-check Q1-Q4 (in the gate)
 make deflstate-model  # the coarse nuXmv cross-check (in the gate)
 make deflstream-gen   # regenerate the table; must be deterministic
 make deflstate-gen    # regenerate the traces; must be deterministic
+make impl-model       # the R1 sweep: the M_R/M_I difference of every
+                      # registered machine (in the gate)
 make gate             # the whole gate
 ```
 

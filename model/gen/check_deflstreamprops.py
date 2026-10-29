@@ -23,6 +23,12 @@ doc/rfc7692.txt) or from the implementation's committed oracle:
   H. The implementation's committed decompression oracle
      (model/gen/deflate_oracle.json): impl_decompress agrees with the
      implementation on every row.
+  I. The M_R/M_I difference partition (the R1 sweep's own, over the
+     committed exhaustive table, ws/testdata/deflstream/oracle.json):
+     the difference is exactly the lenient acceptances (rows the
+     implementation accepts that the strict layer does not classify
+     COMPLETE), each attributed to the declared family its spec fault
+     names, with the pinned per-family counts.
 
 Pure Python, no container. Run: python3 model/gen/check_deflstreamprops.py
 """
@@ -492,12 +498,44 @@ def main():
                           % (row["wire"], value))
     check("H.oracle", bad, 0)
 
+    # --- I. The M_R/M_I difference partition (the R1 sweep's own) ----------
+    # The committed exhaustive table (every 1-2 byte buffer at the
+    # machine's maxMessageSize) records both layers' outcomes. The
+    # difference is exactly the lenient acceptances: the rows the
+    # implementation accepts that the strict layer does not classify
+    # COMPLETE, each attributed to the declared family its spec fault
+    # names (divergence_id). The pinned per-family counts document the
+    # partition; a change that moves a row between families (or adds a
+    # family the table does not name) must land here first.
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, "ws", "testdata", "deflstream", "oracle.json")) as f:
+        table = json_load(f)
+    partition = {}
+    unattributed = 0
+    for row in table["rows"]:
+        buf = bytes.fromhex(row[0])
+        impl_accepts = row[1] == D.OK
+        spec_complete = row[3] == D.COMPLETE
+        diff = D.divergence_id(buf, table["maxMsg"])
+        if (impl_accepts and not spec_complete) != (diff is not None):
+            unattributed += 1
+            continue
+        if diff:
+            partition[diff] = partition.get(diff, 0) + 1
+    check("I.cells-attributed", unattributed, 0)
+    check("I.partition",
+          partition,
+          {"DIFF:deflate-malformed-tables": 198,
+           "DIFF:deflate-padding-nonzero": 51,
+           "DIFF:deflate-stream-incomplete": 5126,
+           "DIFF:deflate-tail-missing": 1})
+
     if FAILS:
         for f in FAILS:
             print("FAIL", f)
         print("deflate stream self-check FAILED (%d)" % len(FAILS))
         sys.exit(1)
-    print("deflate stream self-check: A-H pass (%d oracle rows)"
+    print("deflate stream self-check: A-I pass (%d oracle rows)"
           % len(oracle))
 
 

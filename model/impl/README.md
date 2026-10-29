@@ -24,12 +24,16 @@ directions. One machine with a mode parameter, not two copies:
 `model/impl/overlay.py` declares outcome overrides over `model/gen/`,
 and the difference set is derived rather than hand-maintained. The
 sweep is `make impl-model`, in the gate: `common` (1,656 cells, zero
-differ — the reassembly machine matches the RFC literally) and
-`deflate` (28,967 cells, 1,167 differ under the two declared families
-below). What `cmd/modelgate` checks is the table's integrity (every
-entry attributed, evidenced, uniquely named) and the vocabulary of
-the machine-level divergence allowlists (`ws/testdata/*/DIFFS.json`),
-so the derived set has something honest to match.
+differ — the reassembly machine matches the RFC literally), `deflate`
+(28,967 cells, 1,167 differ under the two declared families above),
+`deflstream` (the stream table's 65,792 rows, 5,376 differ under the
+four families their spec faults name, pinned by check_deflstreamprops
+I), and `deflstate` (the state machine's 91 witness cells, 24 differ
+under the odd-shapes entry). What `cmd/modelgate` checks is the table's
+integrity (every entry attributed, evidenced, uniquely named) and the
+vocabulary of the machine-level divergence allowlists
+(`ws/testdata/*/DIFFS.json`), so the derived set has something honest
+to match.
 
 ## Dependency direction
 
@@ -110,10 +114,23 @@ the strict reading of the same cell, verified against the model by
 reach under the strict dynamics carries no prefix and is pinned by the
 sweep, not a live replay).
 
-What remains is the stream machine's own overlay: `deflate_stream`'s
-reference classifier (`spec7692` over the 1–2 byte table) versus the
-implementation's (`impl_decompress`), the part-1 table's six accepted
-leniencies attributed to the families above. The part-2 byte-granular
-machine (`deflate_state`, Q1–Q4) is the implementation's streaming model
-by construction; its spec deltas are named at its trace level, so it
-needs no mode split.
+The stream table and the state machine's witnesses are registered in
+the same relation (overlay.py's `_DeflStream` and `_DeflState` cells).
+The stream table's cells are the committed exhaustive 1–2 byte domain
+(the machine's own maxMessageSize 6): the rfc reading is the
+reference classifier (`spec7692`), the impl reading the
+implementation's (`impl_decompress`), and the difference is exactly
+the lenient acceptances — 5,376 rows (5,126 pending-stream, 198
+malformed-table, 51 padding, 1 tail-missing), each attributed by the
+spec fault that names its family (check_deflstreamprops I pins the
+partition; `divergence_id` in deflate_stream.py is the attribution).
+The state machine's cells are its committed witness traces (91
+(witness, variant) pairs; both sides of a pair carry identical
+expectations, so the server-side id is the cell): a delivery the
+strict layer does not classify COMPLETE carries the trace's
+divergence field — `DIFF:deflate-odd-shapes`, the entry whose five
+shapes (empty, stream-incomplete, tail-shape, padding-nonzero,
+lit-badcode) are exactly what the deflstate ledger accepts. The
+part-2 byte-granular machine itself (`deflate_state`, Q1–Q4) is the
+implementation's streaming model by construction; its spec deltas are
+named at that trace level, so it needs no mode split.
