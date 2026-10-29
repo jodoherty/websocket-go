@@ -214,6 +214,9 @@ make cost        # containment: run the Go witnesses model/cost/LEDGER.json name
 make model-hygiene # verification-artifact hygiene: the RFC machines stay
                 # standalone; ledgers stay in their own vocabulary; the M_I
                 # difference table stays attributed, evidenced and uniquely named;
+make impl-model  # R1: sweep every (state, frame) of each overlaid machine in
+                # both modes; the computed M_R/M_I difference must equal the
+                # attribution in model/impl/DIFFERENCES.json, in both directions
                 # ledgers keep their vocabularies (cmd/modelgate, static, the
                 # cheapest target in the set)
 make model       # frame-reassembly machine: model properties + trace fidelity

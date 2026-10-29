@@ -9,7 +9,7 @@ all: lint staticcheck test
 
 # The complete validation gate (AGENTS.md's list plus fuzz and e2e) in one
 # command: there is no CI, so this is the check to run before pushing.
-gate: all race fuzz bench mcdc model-hygiene cost model close-model deflate-model deflstream deflstate deflstate-model mut branchcov coverage multiver e2e e2e-connect
+gate: all race fuzz bench mcdc model-hygiene impl-model cost model close-model deflate-model deflstream deflstate deflstate-model mut branchcov coverage multiver e2e e2e-connect
 
 # Strictest standard lint: every linter enabled. The exclusion list lives in
 # .golangci.yml and is deliberately short and documented.
