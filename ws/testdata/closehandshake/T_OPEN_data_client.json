@@ -1,0 +1,28 @@
+{
+  "desc": "transition (OPEN, data)",
+  "disposition": "clean",
+  "frames": [
+    "820101"
+  ],
+  "id": "T_OPEN_data_client",
+  "initCode": null,
+  "machine": "closehandshake",
+  "outcomes": [
+    {
+      "code": null,
+      "disposition": "clean",
+      "id": null,
+      "mod": "must",
+      "note": "7.1.1: OPEN is 'no Close sent or received yet' -- a data frame has no close effect; stays OPEN",
+      "resolution": null,
+      "wire": "none"
+    }
+  ],
+  "resolution": 0,
+  "rfc": [
+    "RFC 6455 7.1.1"
+  ],
+  "shape": "data",
+  "side": "client",
+  "state": "OPEN"
+}

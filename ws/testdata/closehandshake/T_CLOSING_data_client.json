@@ -1,0 +1,29 @@
+{
+  "desc": "transition (CLOSING, data)",
+  "disposition": "clean",
+  "frames": [
+    "820101",
+    "880203e9"
+  ],
+  "id": "T_CLOSING_data_client",
+  "initCode": 1000,
+  "machine": "closehandshake",
+  "outcomes": [
+    {
+      "code": null,
+      "disposition": "clean",
+      "id": "MAY:close-551-data",
+      "mod": "may",
+      "note": "5.5.1: no guarantee that the endpoint that has already sent a Close frame will continue to process data -- discard or deliver, both conforming; stays CLOSING; 7.1.5: no close code is learned",
+      "resolution": null,
+      "wire": "none"
+    }
+  ],
+  "resolution": 1001,
+  "rfc": [
+    "RFC 6455 5.5.1, 7.1.5"
+  ],
+  "shape": "data",
+  "side": "client",
+  "state": "CLOSING"
+}

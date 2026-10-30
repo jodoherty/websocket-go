@@ -1,0 +1,28 @@
+{
+  "desc": "transition (OPEN, ping)",
+  "disposition": "clean",
+  "frames": [
+    "8900"
+  ],
+  "id": "T_OPEN_ping_client",
+  "initCode": null,
+  "machine": "closehandshake",
+  "outcomes": [
+    {
+      "code": null,
+      "disposition": "clean",
+      "id": null,
+      "mod": "must",
+      "note": "5.5.2: a Pong MUST be sent in response, unless a Close frame has already been received -- OPEN has received none; stays OPEN; no close effect",
+      "resolution": null,
+      "wire": "pong"
+    }
+  ],
+  "resolution": 0,
+  "rfc": [
+    "RFC 6455 5.5.2"
+  ],
+  "shape": "ping",
+  "side": "client",
+  "state": "OPEN"
+}

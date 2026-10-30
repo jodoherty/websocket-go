@@ -93,17 +93,25 @@ frames, a client under test receives unmasked ones, RFC 6455 §5.1).
   permessage-deflate), `rsv23` (RSV2/3 set), `maskbad` (masking violation),
   `len16nonmin` / `len64nonmin` (non-minimal length form), `ping0`
   (control not FIN), `pingbig` (control payload >125), `big` (frame > limit)
-- transport end: `eof`
+- transport end: `eof` (the transport ended at a frame boundary), `eof-trunc`
+  (it died mid-frame)
 
-`eof` is one class standing for a set of concretizations: the peer's bytes may
-stop at a read boundary (`io.EOF`) or part-way through a header, a length field,
-a mask key, or a payload (`io.ErrUnexpectedEOF`, what `io.ReadFull` reports).
-The machine collapses them correctly — §7.1.5 turns on the absent Close frame and
-nowhere on where the bytes stopped — but a collapse carries an obligation the
-machine cannot state, namely that every concretization resolves to the same
-terminal in the implementation. That is pinned in Go
-(`TestAbruptEndResolves1006AtEveryTruncationPoint`, `ws/protocol_test.go`), and
-`isTransportEnd` is the single place where the two shapes become one status.
+The two abrupt-end concretizations are now separate classes, each with its own
+axis marker (`# axis eof-trunc — RFC 6455 7.1.5`, re-baselined by
+`make model-axes`): `eof` encodes to the empty stream (an `io.EOF` at a read
+boundary), `eof-trunc` to a frame cut off in flight -- a binary header
+promising 128 payload bytes with zero bytes arriving (the
+`io.ErrUnexpectedEOF` shape: the next read ends short at a nonzero length,
+mid-header, mid-mask-key or mid-payload). §7.1.5 turns on the absent Close
+frame and nowhere on where the bytes stopped, so the RFC-strict model resolves
+both classes to the same terminal (1006) -- the collapse the single class
+used to carry is now an explicit, swept agreement between the M_R and M_I
+readings. The implementation-layer choice is the 1006 resolution itself
+(`DIFF:abrupt-end-1006`: a transport that dies mid-frame resolves to 1006
+rather than a raw read error with no close code), pinned in Go
+(`TestAbruptEndResolves1006AtEveryTruncationPoint`, `ws/protocol_test.go`;
+`isTransportEnd` is the single place where the two Go error shapes become one
+status).
 
 ### Transitions (check order per frame)
 

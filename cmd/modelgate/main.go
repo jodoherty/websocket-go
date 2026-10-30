@@ -140,11 +140,11 @@ var testFuncName = regexp.MustCompile(`^Test[A-Za-z0-9_]*$`)
 var testFuncDecl = regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]+)\(`)
 
 // axisMarker is a complete axis justification: `# axis <name> — RFC <section>`.
-var axisMarker = regexp.MustCompile(`# axis ([A-Za-z0-9_]+).*RFC [0-9]+`)
+var axisMarker = regexp.MustCompile(`# axis ([A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*) .*RFC [0-9]+`)
 
 // axisNameAny finds every axis marker's name, citation or no citation, so a
 // marker missing its citation is reported rather than silently ignored.
-var axisNameAny = regexp.MustCompile(`# axis ([A-Za-z0-9_]+)`)
+var axisNameAny = regexp.MustCompile(`# axis ([A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*)`)
 
 // costVocabulary are the arguments that belong to the containment artifact. An
 // RFC ledger entry using one has stopped citing the specification and started
@@ -185,9 +185,9 @@ type machine struct {
 // and every new class in one needs an axis marker.
 func machines() []machine {
 	return []machine{
-		{"model/gen/common.py", regexp.MustCompile(`^\s+"([a-zA-Z0-9_]+)":\s*dict\(`)},
-		{"model/gen/deflate.py", regexp.MustCompile(`_frame\("([a-zA-Z0-9_]+)"`)},
-		{"model/gen/closehandshake.py", regexp.MustCompile(`^\s+"([a-zA-Z0-9_]+)":\s*b"`)},
+		{"model/gen/common.py", regexp.MustCompile(`^\s+"([a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*)":\s*dict\(`)},
+		{"model/gen/deflate.py", regexp.MustCompile(`_frame\("([a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*)"`)},
+		{"model/gen/closehandshake.py", regexp.MustCompile(`^\s+"([a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*)":\s*b"`)},
 	}
 }
 

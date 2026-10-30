@@ -20,6 +20,10 @@ independent of the implementation:
   P7  the initiate step: OPEN initiates into CLOSING (7.1.3), CLOSING and
       CLOSED are no-ops; the outcome carries the wire kind without a code
       (the initiator's code is the endpoint's choice, not modeled).
+  P8  the control/data cells: the state is unchanged (OPEN/CLOSING) or
+      absorbing (CLOSED); no close code is learned (7.1.5); the pong is a
+      MUST on pings (5.5.2, the excuse being a Close *received*); CLOSING
+      plus data is the 5.5.1 MAY (discard or deliver).
 
 A failure here means the model (and the traces it generates) is wrong; fix
 closehandshake.py, regenerate the traces, and re-run.
@@ -55,24 +59,26 @@ def main():
 
     for s in C.STATES:
         for f in C.FRAME_NAMES:
-            # P4: completeness -- a defined transition with >= 1 outcome.
-            to, outs, _ = C.close_trans(s, f)
+            # P4: completeness -- a defined transition with >= 1 outcome,
+            # over the full alphabet (close shapes via close_trans,
+            # control/data inputs via control_trans).
+            if f in C.CONTROL_FRAMES:
+                to, outs, _ = C.control_trans(s, f)
+            else:
+                to, outs, _ = C.close_trans(s, f)
             if to not in C.STATES:
-                failures.append("P4: close_trans(%s, %s) -> %r not a state" % (s, f, to))
+                failures.append("P4: %s(%s, %s) -> %r not a state" % (
+                    "control_trans" if f in C.CONTROL_FRAMES else "close_trans", s, f, to))
             if not outs:
-                failures.append("P4: close_trans(%s, %s) has no outcome" % (s, f))
+                failures.append("P4: (%s, %s) has no outcome" % (s, f))
 
             # P1: wire legitimacy, over every modeled outcome.
             for o in outs:
                 if o["wire"] == "coded" and not legitimate_wire_code(o["code"]):
                     failures.append(
                         "P1: outcome(%s, %s) wire code %r illegitimate" % (s, f, o["code"]))
-                if o["wire"] not in ("none", "empty", "coded"):
+                if o["wire"] not in ("none", "empty", "coded", "pong"):
                     failures.append("P1: outcome(%s, %s) unknown wire %r" % (s, f, o["wire"]))
-
-            # P2: resolution legitimacy.
-            if not legitimate_resolution(C.resolution(s, f)):
-                failures.append("P2: resolution(%s, %s) = %r illegitimate" % (s, f, C.resolution(s, f)))
 
             # P3: CLOSED absorbing.
             if s == C.CLOSED:
@@ -81,6 +87,31 @@ def main():
                 for o in outs:
                     if o["wire"] != "none":
                         failures.append("P3: CLOSED + %s sends wire %r (expected none)" % (f, o["wire"]))
+
+            if f in C.CONTROL_FRAMES:
+                # P8: the control/data cells: the state is unchanged in
+                # OPEN/CLOSING (absorbing in CLOSED), no close code is
+                # learned (7.1.5 resolves only on a Close frame), the
+                # pong MUST on pings (5.5.2), and the MAY on CLOSING+data
+                # (5.5.1: no guarantee of data processing).
+                want = {C.OPEN: C.OPEN, C.CLOSING: C.CLOSING,
+                         C.CLOSED: C.CLOSED}[s]
+                if to != want:
+                    failures.append("P8: (%s, %s) -> %s (state must be unchanged/absorbing, want %s)" % (s, f, to, want))
+                for o in outs:
+                    if o["resolution"] is not None:
+                        failures.append("P8: outcome(%s, %s) learns close code %r (7.1.5 resolves only on a Close)" % (s, f, o["resolution"]))
+                if f == "ping" and s != C.CLOSED:
+                    if outs[0]["wire"] != "pong" or outs[0]["mod"] != "must":
+                        failures.append("P8: (%s, ping) must owe the pong (5.5.2), got %r" % (s, outs[0]["wire"]))
+                if f == "data" and s == C.CLOSING:
+                    if outs[0]["mod"] != "may" or outs[0]["id"] != "MAY:close-551-data":
+                        failures.append("P8: (CLOSING, data) must be the 5.5.1 MAY (discard or deliver), got %r/%r" % (outs[0]["mod"], outs[0]["id"]))
+                continue
+
+            # P2: resolution legitimacy.
+            if not legitimate_resolution(C.resolution(s, f)):
+                failures.append("P2: resolution(%s, %s) = %r illegitimate" % (s, f, C.resolution(s, f)))
 
             # P5: OPEN on a well-formed Close echoes the received code (or is
             # empty for 1005), never a must-not-set code.
@@ -106,7 +137,7 @@ def main():
 
     # P6: the invalid Close resolves to 1002, never the peer's invalid code.
     for f in C.FRAME_NAMES:
-        if C.classify(f)[0] == "invalid":
+        if f in C.CLOSE_FRAMES and C.classify(f)[0] == "invalid":
             if C.resolution(C.OPEN, f) != C.CODE_PROTOCOL:
                 failures.append("P6: OPEN + %s resolution %d != 1002" % (f, C.resolution(C.OPEN, f)))
 
@@ -134,8 +165,8 @@ def main():
         for line in failures:
             print("FAIL", line, file=sys.stderr)
         sys.exit("close model check failed (%d)" % len(failures))
-    print("close model check: P1-P7 pass (%d states x %d shapes + initiate)"
-          % (len(C.STATES), len(C.FRAME_NAMES)))
+    print("close model check: P1-P8 pass (%d states x %d close shapes + %d control inputs)"
+          % (len(C.STATES), len(C.CLOSE_FRAMES), len(C.CONTROL_FRAMES)))
 
 
 if __name__ == "__main__":

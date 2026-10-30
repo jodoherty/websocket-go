@@ -616,9 +616,11 @@ model/          model-based validation suite (doc/STATES.md): the RFC 6455
                 gen/common.py    the transition function trans(state, frame):
                                  the single source of truth (46 states incl.
                                  count-0 and the 10 suffixes per text count,
-                                 36 frame classes incl. the empty-payload
-                                 shapes, the check order, and the RFC
-                                 citations); text-fragment UTF-8 delegates to
+                                 37 frame classes incl. the empty-payload
+                                 shapes and the two abrupt-end classes (eof
+                                 at a boundary, eof-trunc mid-frame), the
+                                 check order, and the RFC citations); text-
+                                 fragment UTF-8 delegates to
                                  utf8bound
                 gen/gen_model.py emits the SMV model from common.trans (nuXmv
                                  encodes the machine independently for the
@@ -632,16 +634,20 @@ model/          model-based validation suite (doc/STATES.md): the RFC 6455
                 gen/check_traces.py committed-trace <-> model consistency,
                                  pure Python
                 gen/closehandshake.py the close-handshake machine: the RFC's
-                                 three states over 17 close-body shapes
-                                 plus the initiate input (initiate_trans,
-                                 §7.1.3: this endpoint's own Close enters
-                                 CLOSING), with the §5.5.1/§7.1.x
-                                 citations (independent of common.py — a
-                                 different machine)
+                                 three states over 17 close-body shapes,
+                                 the control/data input classes (ping,
+                                 data — the closing-handshake window,
+                                 control_trans, §5.5.1/§5.5.2), and the
+                                 initiate input (initiate_trans, §7.1.3:
+                                 this endpoint's own Close enters CLOSING),
+                                 with the §5.5.1/§7.1.x citations
+                                 (independent of common.py — a different
+                                 machine)
                 gen/gen_closemodel.py emits the close SMV from
-                                 closehandshake (the initiate transitions
-                                 delegate to closehandshake.initiate_trans
-                                 — the SMV and the machine share one
+                                 closehandshake (the control/data and
+                                 initiate transitions delegate to
+                                 closehandshake's own trans functions —
+                                 the SMV and the machine share one
                                  source of truth)
                 gen/gen_closetraces.py one JSON per (state, shape, side),
                                  cross-checked against nuXmv -> ws/testdata/
@@ -655,7 +661,7 @@ model/          model-based validation suite (doc/STATES.md): the RFC 6455
                                  states (plain FGB/FGT at limit 6, the 14
                                  (wire, decompressed) compressed pairs x the
                                  10 boundary suffixes, the poisoned states,
-                                 the pending-41 states), 83 frame classes.
+                                 the pending-41 states), 84 frame classes.
                                  Two layers over the same states and alphabet:
                                  the implementation layer (the base dynamics,
                                  the live trace replay) and the strict rfc

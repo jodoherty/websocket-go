@@ -119,7 +119,8 @@ bytes (side-specific masking, RFC 6455 5.1). Four families:
   `cont0e`, `cont1e`), fragments (`cont0`, `cont02`, `cont1`, `cont12`,
   `contff`), controls, closes, the header faults (`badop`, `rsv23`,
   `maskbad`, `len16nonmin`, `len64nonmin`, `ping0`, `pingbig`, `big7`)
-  and `eof` — the reassembly machine's rules at limit 6;
+  and `eof` / `eof-trunc` (the reassembly machine's rules at limit 6;
+  the abrupt-end pair, both resolved to the same 1006 terminal)
 - **compressed single-frame** (RSV1, FIN=1): `ctext1`, `ctexte`,
   `ctextff`, `ctextc2`, `ctexte0`, `ctextp3`, `ctexted`, `ctextf0`,
   `ctextf4`, `ctextp4`, `ctextk2`, `ctextbad`, `ctextbomb`, `cbin1`,

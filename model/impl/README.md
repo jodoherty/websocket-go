@@ -23,12 +23,15 @@ transition either agrees or differs under a `DIFF:` id, in both
 directions. One machine with a mode parameter, not two copies:
 `model/impl/overlay.py` declares outcome overrides over `model/gen/`,
 and the difference set is derived rather than hand-maintained. The
-sweep is `make impl-model`, in the gate: `common` (1,656 cells, zero
-differ — the reassembly machine matches the RFC literally), `close`
-(54 cells, zero differ — the close-handshake machine's empty ledger is
-the computed claim: its two declared differences live outside its
-alphabet), `deflate`
-(28,967 cells, 1,167 differ under the two declared families above),
+sweep is `make impl-model`, in the gate: `common` (1,702 cells, zero
+differ — the reassembly machine matches the RFC literally, both
+abrupt-end classes included), `close` (60 cells, zero differ — the
+close-handshake machine's empty ledger is the computed claim: its
+alphabet now carries the control/data input classes the
+`DIFF:closing-control-writes` cells pin, swept in M_R/M_I agreement;
+the other declared difference, `DIFF:abrupt-end-1006`, lives in the
+reassembly machine's eof / eof-trunc classes), `deflate`
+(29,316 cells, 1,167 differ under the two declared families above),
 `deflstream` (the stream table's 65,792 rows, 5,376 differ under the
 four families their spec faults name, pinned by check_deflstreamprops
 I), and `deflstate` (the state machine's 91 witness cells, 24 differ

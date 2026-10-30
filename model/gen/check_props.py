@@ -108,6 +108,14 @@ def main():
             masked = b[1] & 0x80 != 0
             if masked:
                 off += 4
+            if f == "eof-trunc":
+                # The truncated frame's header promises more bytes than
+                # arrive -- that is the class's definition (the transport
+                # died mid-frame); every other frame must carry exactly
+                # what its header claims.
+                if len(b) >= off + claimed:
+                    failures.append("CF: encode(%s, %s) not truncated (len %d >= promised %d)" % (f, side, len(b), off + claimed))
+                continue
             if len(b) != off + claimed:
                 failures.append("CF: encode(%s, %s) len %d != header %d" % (f, side, len(b), off + claimed))
 

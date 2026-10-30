@@ -203,23 +203,45 @@ For `OPEN`:
 For `CLOSING`: no second Close on the wire, and the resolution is the **peer's**
 code. For `CLOSED`: absorbing — no reaction at all.
 
-### Close-frame alphabet (one trace class per body shape)
+### The input alphabet (close body shapes, control/data classes, initiate)
 
-`close-empty`, `close1000`, `close1000r`, `close1001`, `close1002`,
-`close1007`, `close1009`, `close3000`, `close4999`, `close1004`, `close1005w`,
-`close1006w`, `close1015w`, `close0000`, `close5000`, `close1byte`,
-`closebadutf8` — 17 shapes × 3 states × 2 sides = **102 traces**. Reasons are
-short, valid UTF-8; a too-long reason is a frame-size violation (the reassembly
-machine's concern). Traces use a large `maxMessageSize` so close frames are not
-size-rejected — that limit is a harness parameter, not an RFC concept.
+The 17 close body shapes (`closeempty`, `close1000`, `close1000r`, `close1001`,
+`close1002`, `close1007`, `close1009`, `close3000`, `close4999`, `close1004`,
+`close1005w`, `close1006w`, `close1015w`, `close0000`, `close5000`, `close1byte`,
+`closebadutf8`), plus the **control/data input classes** the closing-handshake
+window expresses — `ping` and `data`, the peer's non-Close frames arriving
+between our Close and the peer's — plus the `initiate` input (this endpoint's
+own Close, §7.1.3). 19 peer inputs × 3 states × 2 sides = **114 traces**
+(plus the initiate rows). Reasons are short, valid UTF-8; a too-long reason is
+a frame-size violation (the reassembly machine's concern). Traces use a large
+`maxMessageSize` so close frames are not size-rejected — that limit is a
+harness parameter, not an RFC concept.
+
+The control/data cells are axis additions to the machine (`# axis ping — RFC 6455
+5.5.2`, `# axis data — RFC 6455 5.5.1`, re-baselined by `make model-axes`),
+grounded in the RFC text that §5.5.1/§5.5.2 themselves require:
+
+| cell | outcome | RFC |
+|---|---|---|
+| `OPEN + ping` | pong MUST; stays OPEN; no close effect | 5.5.2 |
+| `OPEN + data` | no close effect; stays OPEN | 7.1.1 |
+| `CLOSING + ping` | pong MUST (the excuse is a Close *received*, and CLOSING has only sent); stays CLOSING; no close code learned — the resolution is the peer's Close | 5.5.2, 7.1.5 |
+| `CLOSING + data` | discard or deliver, both conforming (MAY — `MAY:close-551-data`); stays CLOSING; no close code learned | 5.5.1, 7.1.5 |
+| `CLOSED + ping` / `CLOSED + data` | absorbing: not processed, nothing delivered | 7.1.4 |
+
+The CLOSING control traces end on the peer's own Close (`close1001`, a code
+distinct from the initiation's `close1000`), so the trace pins that the peer's
+close code survives the window instead of being clobbered by the code this
+endpoint sent (§7.1.5). The OPEN/CLOSED control cells are single-frame: still
+open (the runner's stream ends, no close) or already closed (absorbing).
 
 ### How the runner drives each state
 
 | state | driver |
 |---|---|
-| `OPEN` | feed the peer's Close; read to terminal |
-| `CLOSING` | `Shutdown(initCode)` → feed the peer's Close → read to terminal → `Close()` |
-| `CLOSED` | `Shutdown(initCode)` → `Close()` → feed the Close → read (must not react) |
+| `OPEN` | feed the peer's input; read to terminal |
+| `CLOSING` | `Shutdown(initCode)` → feed the peer's input (control cells end on the peer's Close) → read to terminal → `Close()` |
+| `CLOSED` | `Shutdown(initCode)` → `Close()` → feed the input → read (must not react) |
 
 `initCode` is 1000, so an implementation that wrongly resolved to its own sent
 code would still be caught: the model expects the *peer's* code.
@@ -231,7 +253,9 @@ code would still be caught: the model expects the *peer's* code.
 - **P2 (resolution legitimacy).** The resolved Connection Close Code follows
   §7.1.5: the received code when present, 1005 when the body is empty.
 - **P3 (CLOSED absorbing).** No transition leaves `CLOSED`.
-- **P4 (completeness).** Every `(state, shape)` has exactly one defined outcome.
+- **P4 (completeness).** Every `(state, input)` has at least one defined outcome,
+  over the full alphabet (close shapes via `close_trans`, control/data via
+  `control_trans`).
 - **P5 (echo consistency).** `OPEN` answers; `CLOSING` never sends a second Close.
 - **P6 (invalid → 1002).** Every invalid shape resolves to 1002, never the
   peer's invalid code.
@@ -239,6 +263,10 @@ code would still be caught: the model expects the *peer's* code.
   `CLOSING` and `CLOSED` are no-ops. The outcome carries the wire kind
   without a code — the initiator's code is the endpoint's choice, not
   modeled — and a clean disposition.
+- **P8 (the control/data cells).** The state is unchanged in OPEN/CLOSING
+  (absorbing in CLOSED); no close code is learned (7.1.5 resolves only on a
+  Close frame); the pong MUST on pings in every non-closed state (5.5.2);
+  CLOSING + data is the 5.5.1 MAY (discard or deliver).
 
 `make close-mbt-gen` additionally cross-checks every `(state, shape)`
 transition's reachability against an independent nuXmv encoding of the same
@@ -252,48 +280,39 @@ dynamics, §7.1.3), so the SMV and the machine share one source of truth
 
 The machine is registered in the implementation-model overlay with an empty
 override set: its ledger is empty (zero accepted warnings), so the zero-
-difference claim is the computed one — `make impl-model` sweeps its 54 cells
-(3 states × 18 inputs: the 17 shapes plus initiate) in both modes. Its two
-declared differences (`DIFF:closing-control-writes`, `DIFF:abrupt-end-1006`)
-live outside this alphabet: the sweep makes explicit that the grid carries
-no cell for a peer ping in `CLOSING` or an eof mid-frame.
+difference claim is the computed one — `make impl-model` sweeps its cells
+(3 states × 20 inputs: the 17 shapes, the control/data classes, and initiate)
+in both modes. `DIFF:closing-control-writes` is pinned by the control/data
+cells themselves: the cells sweep in M_R/M_I agreement (the implementation
+sits inside the RFC's own MUST/MAY outcomes), and the difference remains the
+Go-surface mapping the cells pin (the writable set, the session's discard
+policy). `DIFF:abrupt-end-1006` lives in the reassembly machine's alphabet
+(the eof / eof-trunc classes), not here.
 
 ## What the MBT tests vs. defers
 
 - **Tests** (drives `RawConn.ReadEvent`): the resolution / echo / wire rows,
-  the MUST NOT on the wire, and the §7.1.2 initiating behavior.
+  the MUST NOT on the wire, the §7.1.2 initiating behavior, and the
+  control/data cells: the input surfaced as an event (the raw face's side of
+  the 5.5.2 pong and the 5.5.1 data MAY), the second-Close MUST NOT in
+  CLOSING, the surviving peer close code, and CLOSED's absorption.
 - **Defers** (in the model, validated elsewhere or not assertable): the
   write-side MUST NOT (no data after a Close — `closeframe_test.go`), the §5.5.1
-  "as soon as practical" timing, the §7.1.1 transport-close SHOULDs, and the two
-  MAY alternatives (recorded as accepted, not asserted).
-- **Known alphabet gap** (the next model change): the machine's only `CLOSING`
-  input is the peer's Close body. §5.5.1 lets the peer keep sending non-close
-  frames after we send ours and until it sends its own, so the machine cannot see
-  them — and cannot express what they must not do, nor what they make us owe.
-  What that window owes is now settled in the implementation, on the RFC's terms:
-  §5.5.2 requires a Pong in response to a Ping "unless it already received a
-  Close frame" — the excuse is a Close *received*, not one we sent — and permits a
-  Ping "any time after the connection is established and before the connection is
-  closed", while §5.5.1 forbids only *data* frames after a Close is sent. So
-  `writable(opcode)` keeps the control opcodes open while closing and refuses the
-  data opcodes, the automatic pong answers a mid-handshake ping, and the peer's
-  close code survives to be resolved by §7.1.5.
-
-  The model extension that pins all of this: `ping` (and `data`) as inputs in
-  every state — `OPEN + ping` answers with a pong and stays `OPEN` (§5.5.2);
-  `CLOSING + ping` answers with a pong, stays `CLOSING`, and learns no close code,
-  because §7.1.5 resolves only on a Close frame received; `CLOSING + data` stays
-  `CLOSING` (§5.5.1's "no guarantee that the endpoint that has already sent a
-  Close frame will continue to process data" makes delivery or discard a MAY, both
-  of which the traces should allow); `CLOSED` absorbs both (§7.1.4). That is a
-  legal axis for an RFC machine under `doc/MODEL-HYGIENE.md` — the RFC itself
-  distinguishes these inputs — and it needs the machine citations, the
-  `# axis …` marker, and the `make model-axes` / `make close-mbt-gen`
-  re-baselines that follow. Until it lands the behavior is pinned in Go:
-  `TestClosingWritesControlFramesOnly` (the policy, both directions),
-  `TestPingAfterShutdownKeepsThePeersCloseCode` (the pong on the wire plus the
-  surviving code), and `TestPongWriteFailureEndsTheRead` (a pong the transport
-  refuses is a broken pipe, not a thing to ignore).
+  "as soon as practical" timing, the §7.1.1 transport-close SHOULDs, and the
+  MAY alternatives (the 7.1.7 omissions and the 5.5.1 data MAY are recorded
+  as accepted, not asserted: each face takes one permitted reading).
+- **The control/data extension** (the `ping`/`data` input classes above) is
+  the model-side closure of the window the implementation had already settled
+  on the RFC's terms: §5.5.2 requires the pong "unless it already received a
+  Close frame" — the excuse is a Close *received*, not one we sent — while
+  §5.5.1 forbids only *data* frames after a Close is sent, so `writable(opcode)`
+  keeps the control opcodes open while closing and the peer's close code
+  survives to be resolved by §7.1.5. The behavior stays pinned in Go
+  independently of the model: `TestClosingWritesControlFramesOnly` (the
+  policy, both directions), `TestPingAfterShutdownKeepsThePeersCloseCode`
+  (the pong on the wire plus the surviving code), and
+  `TestPongWriteFailureEndsTheRead` (a pong the transport refuses is a broken
+  pipe, not a thing to ignore).
 
 ## Implementation mapping
 

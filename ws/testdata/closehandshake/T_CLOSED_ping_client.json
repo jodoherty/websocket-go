@@ -1,0 +1,26 @@
+{
+  "desc": "transition (CLOSED, ping)",
+  "disposition": "clean",
+  "frames": [
+    "8900"
+  ],
+  "id": "T_CLOSED_ping_client",
+  "initCode": 1000,
+  "machine": "closehandshake",
+  "outcomes": [
+    {
+      "code": null,
+      "disposition": "clean",
+      "id": null,
+      "mod": "must",
+      "note": "7.1.4: CLOSED is absorbing -- frames after the transport is gone are not processed",
+      "resolution": null,
+      "wire": "none"
+    }
+  ],
+  "resolution": 0,
+  "rfc": [],
+  "shape": "ping",
+  "side": "client",
+  "state": "CLOSED"
+}

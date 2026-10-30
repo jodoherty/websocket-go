@@ -1,0 +1,26 @@
+{
+  "desc": "transition (CLOSED, data)",
+  "disposition": "clean",
+  "frames": [
+    "82810102030400"
+  ],
+  "id": "T_CLOSED_data_server",
+  "initCode": 1000,
+  "machine": "closehandshake",
+  "outcomes": [
+    {
+      "code": null,
+      "disposition": "clean",
+      "id": null,
+      "mod": "must",
+      "note": "7.1.4: CLOSED is absorbing -- frames after the transport is gone are not processed",
+      "resolution": null,
+      "wire": "none"
+    }
+  ],
+  "resolution": 0,
+  "rfc": [],
+  "shape": "data",
+  "side": "server",
+  "state": "CLOSED"
+}

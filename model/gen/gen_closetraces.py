@@ -1,12 +1,15 @@
 """Generate minimal close-handshake trace artifacts from the machine.
 
-For each target transition (STATE, SHAPE) over the three RFC states (OPEN,
-CLOSING, CLOSED) and all 17 body shapes:
-  1. cross-check reachability against the independent nuXmv encoding of the
-     same model: the property G !( (prev_state=STATE) & (shape=SHAPE) ) must be
-     violated (the transition must be reachable), else the two encodings
-     disagree and generation fails;
-  2. encode the peer's Close frame to concrete bytes for both sides;
+For each target transition (STATE, INPUT) over the three RFC states
+(OPEN, CLOSING, CLOSED) and all of the machine's input alphabet -- the
+17 close-body shapes plus the control/data input classes (ping, data):
+  1. cross-check reachability against the independent nuXmv encoding of
+     the same model: the property G !( (prev_state=STATE) & (shape=INPUT) )
+     must be violated (the transition must be reachable), else the two
+     encodings disagree and generation fails;
+  2. encode the peer's input to concrete bytes for both sides (the
+     control cells in CLOSING end on the peer's Close, close1001,
+     distinct from the initiation's code);
   3. emit one JSON trace per side, carrying the model's expected outcomes
      (the MUST/SHOULD/MAY wire, the resolution, the disposition).
 
@@ -44,11 +47,43 @@ def tid_of(state, shape):
 
 
 def citations(state, shape):
-    _, _, rfc = C.close_trans(state, shape)
+    if shape in C.CONTROL_FRAMES:
+        _to, _o, rfc = C.control_trans(state, shape)
+    else:
+        _to, _o, rfc = C.close_trans(state, shape)
     return [rfc] if rfc and rfc != "terminal-absorbing" else []
 
 
 def build_trace(tid, state, shape, side):
+    if shape in C.CONTROL_FRAMES:
+        # The control/data cells: the peer input, and -- in CLOSING --
+        # ending on the peer's Close (close1001, distinct from the
+        # initiation's 1000, so a resolution to 1001 proves the peer's
+        # code survived the closing window instead of being clobbered
+        # by the code this endpoint sent). OPEN/CLOSED cells are
+        # single-frame: still open (the trace ends at the runner's
+        # stream end) or already closed (absorbing).
+        _to, outs, _rfc = C.control_trans(state, shape)
+        if state == C.CLOSING:
+            frames = [C.encode_input(shape, side), C.encode_close("close1001", side)]
+            resolution = C.resolution(C.CLOSING, "close1001")
+        else:
+            frames = [C.encode_input(shape, side)]
+            resolution = 0
+        return {
+            "id": "%s_%s" % (tid, side),
+            "machine": "closehandshake",
+            "side": side,
+            "state": state,
+            "shape": shape,
+            "initCode": None if state == C.OPEN else INIT_CODE,
+            "desc": "transition (%s, %s)" % (state, shape),
+            "rfc": citations(state, shape),
+            "frames": [f.hex() for f in frames],
+            "resolution": resolution,
+            "disposition": "clean",
+            "outcomes": outs,
+        }
     a = C.close_assertions(state, shape)
     init = None if state == C.OPEN else INIT_CODE
     return {

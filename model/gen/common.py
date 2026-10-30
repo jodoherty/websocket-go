@@ -131,6 +131,11 @@ FRAMES = {
     "big":         dict(op=2, fin=1, rsv1=0, rsv23=0, maskok=1, lenform="short", plen=4, payload=b"\x41" * 4, fault="frame-too-big"),
     # transport end (not a frame)
     "eof":         dict(op=-1, fin=0, rsv1=0, rsv23=0, maskok=1, lenform="short", plen=0, payload=b"", fault="eof"),
+    # axis eof-trunc — RFC 6455 7.1.5 (the transport dies mid-frame: the
+    # header promises payload bytes that never arrive; 7.1.5 resolves the
+    # abrupt end to 1006 regardless of where the read stopped, so the
+    # strict model takes the same terminal as the at-boundary eof)
+    "eof-trunc":   dict(op=-1, fin=0, rsv1=0, rsv23=0, maskok=1, lenform="short", plen=0, payload=b"", fault="eof-trunc"),
 }
 
 FRAME_NAMES = sorted(FRAMES)
@@ -158,6 +163,7 @@ FAULT_RFC = {
     "control-too-big": "RFC 6455 5.5",
     "frame-too-big": "RFC 6455 5.5",
     "eof": "RFC 6455 7.1.5",
+    "eof-trunc": "RFC 6455 7.1.5",
     "cont-without-start": "RFC 6455 5.4",
     "data-while-infrag": "RFC 6455 5.4",
     "cross-frame-too-big": "RFC 6455 5.5",
@@ -183,7 +189,7 @@ def should_close(state, frame):
         return 0
     if frame in ANY_STATE_1002:
         return 1002
-    if frame == "eof":
+    if frame in ("eof", "eof-trunc"):
         return 0  # transport gone; no close frame can be written
     if frame in ("ping", "ping1", "pong"):
         return 0
@@ -251,8 +257,8 @@ def trans(state, frame):
     if frame in ANY_STATE_1002:
         return TERM, [term(1002)], FAULT_RFC[f["fault"]], f["fault"]
 
-    if frame == "eof":
-        return TERM, [term(1006)], FAULT_RFC["eof"], "eof"
+    if frame in ("eof", "eof-trunc"):
+        return TERM, [term(1006)], FAULT_RFC[f["fault"]], f["fault"]
 
     # Well-formed controls: interleaved with fragments, which are preserved.
     if frame in ("ping", "ping1", "pong"):
@@ -365,11 +371,26 @@ def encode_wire(f, side):
     passes its own frame dicts of the same shape). side is the side UNDER
     TEST ('server' or 'client'). The peer's frames are masked exactly when
     the side under test is the server (RFC 6455 5.1: clients mask, servers
-    do not). 'eof' encodes to the empty byte string (transport end, no
-    frame).
+    do not). 'eof' encodes to the empty byte string (the transport ended at
+    a frame boundary); 'eof-trunc' encodes to a frame cut off in flight --
+    its header promises payload bytes (at most the machine's message-size
+    limit, so the declared-length check passes and the truncation is what
+    the read reports) and zero bytes arrive (the io.ErrUnexpectedEOF
+    concretization of an abrupt end).
     """
     if f["op"] == -1:
-        return b""
+        if f["fault"] == "eof":
+            return b""
+        # The truncated frame: a binary header (0x82) whose length byte
+        # promises 3 payload bytes -- at most the machine's message-size
+        # limit (3 in common, 6 in the RSV1 machine), so the header's
+        # declared length is legal and it is the truncation, not a
+        # size violation, that the read reports; the mask bit follows the
+        # side's masking rule (the peer masks exactly when the side under
+        # test is the server). No mask key, no payload arrives: the next
+        # read ends in a short read at a nonzero length.
+        b1 = ((1 if side == "server" else 0) << 7) | 3
+        return bytes([0x82, b1])
 
     b0 = f["op"]
     if f["fin"]:
@@ -501,7 +522,7 @@ def terminal_outcomes(state, frame):
     to, _, _, fault = trans(state, frame)
     if to != TERM:
         return []
-    if frame == "eof":
+    if frame in ("eof", "eof-trunc"):
         # A transport end with no close frame from the peer is an abnormal
         # closure: the terminal is the 1006 close error, and no close frame
         # can be written back (RFC 6455 7.1.5).

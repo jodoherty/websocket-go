@@ -1,0 +1,29 @@
+{
+  "desc": "transition (CLOSING, ping)",
+  "disposition": "clean",
+  "frames": [
+    "898001020304",
+    "88820102030402eb"
+  ],
+  "id": "T_CLOSING_ping_server",
+  "initCode": 1000,
+  "machine": "closehandshake",
+  "outcomes": [
+    {
+      "code": null,
+      "disposition": "clean",
+      "id": null,
+      "mod": "must",
+      "note": "5.5.2: a Pong MUST be sent in response -- the excuse is a Close *received*, not one we sent; stays CLOSING; 7.1.5: no close code is learned -- the resolution is the peer's Close",
+      "resolution": null,
+      "wire": "pong"
+    }
+  ],
+  "resolution": 1001,
+  "rfc": [
+    "RFC 6455 5.5.2, 7.1.5"
+  ],
+  "shape": "ping",
+  "side": "server",
+  "state": "CLOSING"
+}

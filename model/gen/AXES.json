@@ -16,7 +16,9 @@
     "close4999",
     "close5000",
     "closebadutf8",
-    "closeempty"
+    "closeempty",
+    "data",
+    "ping"
   ],
   "model/gen/common.py": [
     "badop",
@@ -40,6 +42,7 @@
     "cont1e",
     "contff",
     "eof",
+    "eof-trunc",
     "len16nonmin",
     "len64nonmin",
     "maskbad",
@@ -123,6 +126,7 @@
     "ctextp3",
     "ctextp4",
     "eof",
+    "eof-trunc",
     "len16nonmin",
     "len64nonmin",
     "maskbad",

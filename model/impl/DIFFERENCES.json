@@ -85,14 +85,14 @@
     "driver": "safety",
     "pinned": true,
     "status": "active",
-    "rfc": "RFC 6455 7.1.5 resolves a connection that closes \"without having received a Close frame\" to 1006 and says nothing about where the read stopped; the RFC-strict machine models eof as one abstract class standing for several concretizations.",
+    "rfc": "RFC 6455 7.1.5 resolves a connection that closes without having received a Close frame to 1006 and says nothing about where the read stopped; the RFC-strict machine carries both abrupt-end concretizations as its own frame classes (eof at a frame boundary, eof-trunc mid-frame) and resolves both to the same terminal, so the code choice is the implementation's, not the RFC's.",
     "impl": "io.EOF and io.ErrUnexpectedEOF are both abrupt ends, so a transport that dies mid-header, mid-mask-key or mid-payload resolves to 1006 rather than surfacing a read error with no close code.",
     "observed": [
       "ws/protocol_test.go:TestAbruptEndResolves1006AtEveryTruncationPoint",
       "ws/branchgaps_test.go:TestReadFrameTruncatedHeader"
     ],
     "needsObservation": false,
-    "notes": "Pinned: an application that sees a truncated read should get the same abnormal-close answer it gets from a clean socket close. Strict mode does not change it."
+    "notes": "Pinned: an application that sees a truncated read should get the same abnormal-close answer it gets from a clean socket close. Strict mode does not change it. Both abrupt-end classes (eof, eof-trunc) are in the RFC machines' alphabets and sweep in M_R/M_I agreement; the Go-surface choice is the 1006 resolution itself."
   },
   {
     "id": "DIFF:closing-control-writes",
@@ -100,14 +100,14 @@
     "driver": "safety",
     "pinned": true,
     "status": "active",
-    "rfc": "RFC 6455 5.5.1 forbids further data frames after a Close has been sent and 5.5.2 still owes a Pong until a Close is received; the close-handshake machine's CLOSING alphabet carries close bodies only, so a peer ping or data frame during CLOSING is outside its inputs.",
+    "rfc": "RFC 6455 5.5.1 forbids further data frames after a Close has been sent and 5.5.2 still owes a Pong until a Close is received; the close-handshake machine's alphabet carries the control/data input classes (a peer ping owes the pong even in CLOSING, 5.5.2; a peer data frame there is the 5.5.1 MAY), so the cells exist in the M_R/M_I sweep and the model-side gap is retired.",
     "impl": "stClosing accepts OpPing and OpPong and refuses data frames (RawConn.writable), so a ping arriving after our Close is answered and the peer's close code survives instead of being clobbered.",
     "observed": [
       "ws/closeframe_test.go:TestPingAfterShutdownKeepsThePeersCloseCode",
       "ws/closeframe_test.go:TestClosingWritesControlFramesOnly"
     ],
     "needsObservation": false,
-    "notes": "Pinned for both reasons: safety (losing the peer's code hides the reason a session ended) and the RFC text. Extending the close machine's CLOSING alphabet with ping/data/pong inputs retires the model-side gap, not the difference."
+    "notes": "Pinned for both reasons: safety (losing the peer's code hides the reason a session ended) and the RFC text. The close machine's alphabet now carries the ping/data input classes (a peer pong is an outcome wire, not an input), swept in M_R/M_I agreement; the difference remains the Go-surface mapping: the writable set in the closing state and the session's discard policy."
   },
   {
     "id": "DIFF:size-code-split",

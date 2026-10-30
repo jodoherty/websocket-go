@@ -20,8 +20,11 @@ endpoint's own Close, 7.1.3) initiate_trans records the state it enters:
   * the DISPOSITION -- whether the closure is clean (the handshake completed)
     or a failure (Section 7.1.4 / 7.1.7).
 
-The machine's full alphabet is the 17 close-body shapes plus the initiate
-input; close_trans covers the shapes, initiate_trans the initiate step.
+The machine's full alphabet is the 17 close-body shapes, the two
+control/data input classes (control_trans, the closing-handshake
+window), and the initiate input; close_trans covers the shapes,
+initiate_trans the initiate step, control_trans the control/data
+inputs.
 
 The implementation is the target this validates, never the source of these
 rules. Where the implementation deviates, the divergence is a finding the
@@ -67,7 +70,27 @@ CLOSE_FRAMES = {
     "close1byte": b"\x03",         # one-byte body: no 2-byte code (5.5.1)
     "closebadutf8": b"\x03\xe8\xff",  # 1000 + non-UTF-8 reason (8.1)
 }
-FRAME_NAMES = sorted(CLOSE_FRAMES)
+
+# The peer's control/data input classes -- the alphabet extension the
+# closing-handshake window needs (doc/CLOSE-HANDSHAKE.md): a legal axis
+# for an RFC machine under doc/MODEL-HYGIENE.md, because the RFC itself
+# distinguishes these inputs (5.5.1's "no guarantee" on data, 5.5.2's
+# MUST pong on ping). The value is the concrete frame BODY bytes (the
+# ping body is the modeled empty shape -- a non-empty ping body is the
+# same cell: the body does not affect the close state); the frame
+# header (opcode, FIN, mask) is the trace encoding's concern.
+# axis ping — RFC 6455 5.5.2
+# axis data — RFC 6455 5.5.1
+CONTROL_FRAMES = {
+    "ping": b"",        # opcode 0x89, the modeled empty-body shape (5.5.2)
+    "data": b"\x01",   # a data frame (text or binary -- the close state
+                       # sees no difference; 5.5.1's "no guarantee")
+}
+
+# The machine's full input alphabet: the 17 close-body shapes, the two
+# control/data input classes, and (in the transitions, not here) the
+# initiate step (this endpoint's own Close, initiate_trans).
+FRAME_NAMES = sorted(CLOSE_FRAMES) + ["data", "ping"]
 
 
 def _utf8(b):
@@ -274,6 +297,66 @@ def initiate_trans(state):
         "RFC 6455 7.1.4"
 
 
+def control_trans(state, inp):
+    """The control/data input steps (RFC 6455 5.5.1, 5.5.2, 7.1.4):
+    a peer ping or data frame in each close state -- the alphabet the
+    closing-handshake window expresses (a peer frame arriving between
+    our Close and the peer's). Same (to_state, outcomes, rfc) shape as
+    close_trans.
+
+    OPEN answers a ping with a pong and stays OPEN (5.5.2: the Pong is
+    owed; the only excuse is a Close already *received*, and OPEN has
+    received none). A data frame has no close effect (7.1.1: OPEN is
+    "no Close sent or received yet").
+
+    CLOSING still owes the pong: 5.5.2 excuses the answer only when a
+    Close frame has been *received*, and in CLOSING we have only sent.
+    A data frame during the closing handshake is a MAY: 5.5.1 gives
+    "no guarantee that the endpoint that has already sent a Close frame
+    will continue to process data" -- discard or deliver, both
+    conforming (the raw face delivers; the session's drain discards).
+    No close code is learned (7.1.5 resolves only on a Close frame
+    received), so the resolution stays open until the peer's Close.
+
+    CLOSED absorbs both (7.1.4: the transport is gone; frames after it
+    are not processed).
+    """
+    if state == CLOSED:
+        return CLOSED, [dict(wire="none", code=None, disposition="clean",
+                              resolution=None, mod="must", id=None,
+                              note="7.1.4: CLOSED is absorbing -- frames after the "
+                                   "transport is gone are not processed")], \
+            "terminal-absorbing"
+    if inp == "ping":
+        if state == OPEN:
+            note = ("5.5.2: a Pong MUST be sent in response, unless a Close "
+                    "frame has already been received -- OPEN has received none; "
+                    "stays OPEN; no close effect")
+            return OPEN, [dict(wire="pong", code=None, disposition="clean",
+                               resolution=None, mod="must", id=None, note=note)], \
+                "RFC 6455 5.5.2"
+        note = ("5.5.2: a Pong MUST be sent in response -- the excuse is a Close "
+                "*received*, not one we sent; stays CLOSING; 7.1.5: no close code "
+                "is learned -- the resolution is the peer's Close")
+        return CLOSING, [dict(wire="pong", code=None, disposition="clean",
+                               resolution=None, mod="must", id=None, note=note)], \
+            "RFC 6455 5.5.2, 7.1.5"
+    # inp == "data"
+    if state == OPEN:
+        note = ("7.1.1: OPEN is 'no Close sent or received yet' -- a data "
+                "frame has no close effect; stays OPEN")
+        return OPEN, [dict(wire="none", code=None, disposition="clean",
+                            resolution=None, mod="must", id=None, note=note)], \
+            "RFC 6455 7.1.1"
+    note = ("5.5.1: no guarantee that the endpoint that has already sent a "
+            "Close frame will continue to process data -- discard or deliver, "
+            "both conforming; stays CLOSING; 7.1.5: no close code is learned")
+    return CLOSING, [dict(wire="none", code=None, disposition="clean",
+                           resolution=None, mod="may", id="MAY:close-551-data",
+                           note=note)], \
+        "RFC 6455 5.5.1, 7.1.5"
+
+
 # --- Concrete wire encoding -------------------------------------------------
 
 # A fixed, deterministic mask key so generated traces are reproducible.
@@ -299,6 +382,33 @@ def encode_close(shape, side):
         out += bytes(payload[i] ^ _MASK_KEY[i % 4] for i in range(plen))
     else:
         out += payload
+    return bytes(out)
+
+
+def encode_input(shape, side):
+    """The concrete bytes for a peer input on the given side: the close
+    shapes via encode_close; the control/data classes via _frame (ping
+    the empty-body shape of opcode 0x9; data a one-byte binary body --
+    text or binary is the same cell: the close state sees no
+    difference)."""
+    if shape in CLOSE_FRAMES:
+        return encode_close(shape, side)
+    if shape == "ping":
+        return _frame(0x9, CONTROL_FRAMES["ping"], side)
+    return _frame(0x2, CONTROL_FRAMES["data"], side)
+
+
+def _frame(opcode, body, side):
+    """One FIN-set data/control frame (short length form; every body
+    here is <= 125 bytes) on the given side (the client side masks;
+    see encode_close)."""
+    should_mask = side == "server"  # peer is the client
+    out = bytearray([0x80 | opcode, (should_mask << 7) | len(body)])
+    if should_mask:
+        out += _MASK_KEY
+        out += bytes(body[i] ^ _MASK_KEY[i % 4] for i in range(len(body)))
+    else:
+        out += body
     return bytes(out)
 
 

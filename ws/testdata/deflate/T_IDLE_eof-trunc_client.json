@@ -1,0 +1,47 @@
+{
+  "desc": "transition (IDLE, eof-trunc); frames: eof-trunc",
+  "events": [],
+  "frame": "eof-trunc",
+  "frames": [
+    "8203"
+  ],
+  "fromState": "IDLE",
+  "id": "T_IDLE_eof-trunc_client",
+  "machine": "rsv1",
+  "maxMessageSize": 6,
+  "rfc": [
+    "RFC 6455 7.1.5"
+  ],
+  "rfcMode": {
+    "events": [],
+    "frames": [
+      "8203"
+    ],
+    "reachable": true,
+    "terminal": {
+      "outcomes": [
+        {
+          "code": 1006,
+          "mod": "must",
+          "term": "closeErr",
+          "wire": {
+            "kind": "none"
+          }
+        }
+      ]
+    }
+  },
+  "side": "client",
+  "terminal": {
+    "outcomes": [
+      {
+        "code": 1006,
+        "mod": "must",
+        "term": "closeErr",
+        "wire": {
+          "kind": "none"
+        }
+      }
+    ]
+  }
+}

@@ -48,6 +48,8 @@ func TestAxisMarkerExtraction(t *testing.T) {
 		"# axis zzextra — RFC 6455 5.4 (fragmentation)\n" +
 		"    \"zzextra\": dict(op=1, fin=1),\n" +
 		"    \"plain\": dict(op=2, fin=1),\n" +
+		"# axis zz-trunc — RFC 6455 7.1.5 (truncated end of stream)\n" +
+		"    \"zz-trunc\": dict(op=-1, fin=0),\n" +
 		"# axis zzbroken (no citation here)\n"
 	err := os.WriteFile(path, []byte(src), 0o600)
 	if err != nil {
@@ -58,15 +60,18 @@ func TestAxisMarkerExtraction(t *testing.T) {
 	if !markers["zzextra"] {
 		t.Error("axis marker with a citation was not recognised")
 	}
+	if !markers["zz-trunc"] {
+		t.Error("dashed axis marker name was not recognised")
+	}
 	if markers["zzbroken"] {
 		t.Error("axis marker without a citation must not count as justification")
 	}
 
-	classes, err := extractAlphabet(path, regexp.MustCompile(`^\s+"([a-zA-Z0-9_]+)":\s*dict\(`))
+	classes, err := extractAlphabet(path, regexp.MustCompile(`^\s+"([a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*)":\s*dict\(`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"plain", "zzextra"}
+	want := []string{"plain", "zz-trunc", "zzextra"}
 	if strings.Join(classes, ",") != strings.Join(want, ",") {
 		t.Errorf("extractAlphabet() = %v, want %v", classes, want)
 	}
@@ -78,10 +83,10 @@ func TestAxisMarkerExtraction(t *testing.T) {
 		t.Errorf("checkMarkerWellFormedness() = %v, want one finding for zzbroken", findings)
 	}
 
-	// zzextra is new but justified by its marker; the only finding is the
-	// uncited marker.
+	// zzextra and zz-trunc are new but justified by their markers; the only
+	// finding is the uncited marker.
 	got := alphabetFindings(dir,
-		machine{path: "machine.py", pattern: regexp.MustCompile(`"([a-zA-Z0-9_]+)":\s*dict\(`)},
+		machine{path: "machine.py", pattern: regexp.MustCompile(`"([a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*)":\s*dict\(`)},
 		[]string{"plain"})
 	if len(got) != 1 {
 		t.Errorf("alphabetFindings() = %v, want only the uncited-marker finding", got)

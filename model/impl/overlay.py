@@ -197,16 +197,23 @@ def _deflstate_difference(diff_id):
 class _Close:
     """The close-handshake machine as an overlay machine: its cells are
     the (state, input) grid over the RFC's own three states and its
-    full alphabet -- the 17 close-body shapes plus the initiate input
-    (this endpoint's own Close, 7.1.3). The machine is a literal
-    RFC transformation (P1-P7, the nuXmv cross-check), so its rfc
-    reading is the machine itself and the impl reading applies only
-    the declared overrides -- which are empty: this machine's ledger
-    is empty (zero accepted warnings), so zero-difference is the
-    computed claim. The two declared close-related differences
-    (DIFF:closing-control-writes, DIFF:abrupt-end-1006) live outside
-    this alphabet (a peer ping during CLOSING; an eof mid-frame): the
-    sweep makes that explicit, the grid simply has no cells for them."""
+    full alphabet -- the 17 close-body shapes, the control/data input
+    classes (the closing-handshake window: a peer ping owes the pong
+    even in CLOSING, 5.5.2; a peer data frame there is the 5.5.1 MAY),
+    and the initiate input (this endpoint's own Close, 7.1.3). The
+    machine is a literal RFC transformation (P1-P8, the nuXmv
+    cross-check), so its rfc reading is the machine itself and the impl
+    reading applies only the declared overrides -- which are empty: the
+    control/data cells' implementation behavior (the pong answered, the
+    data processed-or-dropped per face, the peer's close code surviving)
+    sits inside the RFC's own MUST/MAY outcomes, so the layers agree
+    and zero-difference is the computed claim. The declared
+    DIFF:closing-control-writes entry documents the Go-surface mapping
+    (the writable set, the session's discard policy) that those cells
+    pin; its cells exist in this sweep now (the model-side gap is
+    retired, not the difference). The other declared close difference
+    (DIFF:abrupt-end-1006) lives in the reassembly machine's alphabet
+    (the eof concretizations), not here."""
 
     STATES = closehandshake.STATES
     FRAMES = closehandshake.FRAME_NAMES + ["initiate"]
@@ -214,6 +221,8 @@ class _Close:
     def trans(self, state, frame):
         if frame == "initiate":
             return closehandshake.initiate_trans(state)
+        if frame in closehandshake.CONTROL_FRAMES:
+            return closehandshake.control_trans(state, frame)
         return closehandshake.close_trans(state, frame)
 
 

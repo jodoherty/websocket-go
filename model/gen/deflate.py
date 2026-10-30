@@ -389,6 +389,12 @@ _frame("big7", op=2, fin=1, payload=b"A" * 7, fault="frame-too-big")
 
 # Transport end (not a frame).
 _frame("eof", op=-1, fin=0, payload=b"", fault="eof")
+# axis eof-trunc — RFC 6455 7.1.5 (the transport dies mid-frame: the header
+# promises payload bytes that never arrive; 7.1.5 resolves the abrupt end to
+# 1006 regardless of where the read stopped, so the strict model takes the
+# same terminal as the at-boundary eof — common's eof-trunc class, same
+# concretization)
+_frame("eof-trunc", op=-1, fin=0, payload=b"", fault="eof-trunc")
 
 # Compressed single-frame messages (RSV1, FIN=1). dec is the chunk the
 # payload decompresses to; fate "bad" marks an undecodable stream.
@@ -491,6 +497,7 @@ FAULT_RFC = {
     "control-too-big": "RFC 6455 5.5",
     "frame-too-big": "RFC 6455 5.5",
     "eof": "RFC 6455 7.1.5",
+    "eof-trunc": "RFC 6455 7.1.5",
     "cont-without-start": "RFC 6455 5.4",
     "data-while-infrag": "RFC 6455 5.4",
     "cross-frame-too-big": "RFC 6455 5.5",
@@ -542,8 +549,8 @@ def trans(state, frame, mode="impl"):
     if frame in HEADER_FAULTS:
         return TERM, [C.term(1002)], FAULT_RFC[f["fault"]], f["fault"]
 
-    if frame == "eof":
-        return TERM, [C.term(1006)], FAULT_RFC["eof"], "eof"
+    if frame in ("eof", "eof-trunc"):
+        return TERM, [C.term(1006)], FAULT_RFC[f["fault"]], f["fault"]
 
     if frame == "rsv1ctrl":
         # RSV1 on a control frame (RFC 7692 6.1 MUST NOT): fail the
@@ -1034,7 +1041,7 @@ def should_close(state, frame, mode="impl"):
         return frozenset()
     if frame in HEADER_FAULTS:
         return frozenset({1002})
-    if frame == "eof":
+    if frame in ("eof", "eof-trunc"):
         return frozenset()  # transport gone; no close frame can be written
     if frame == "rsv1ctrl":
         return frozenset({1002})
@@ -1100,7 +1107,7 @@ def terminal_outcomes(state, frame, mode="impl"):
     to, _, _, fault = trans(state, frame, mode)
     if to != TERM:
         return []
-    if frame == "eof":
+    if frame in ("eof", "eof-trunc"):
         return [C.out("none", "closeErr", "must", code=1006)]
     if frame in ("ping", "ping1", "pong"):
         return []
