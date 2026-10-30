@@ -10,7 +10,8 @@ Everything here is derived from the RFC, not from ws/ws.go. The states are the
 RFC's own (Section 7.1.1-7.1.4): OPEN (no Close sent or received), CLOSING (we
 have sent a Close, so the closing handshake is started, 7.1.3), and CLOSED
 (the transport is gone, 7.1.4). For each (state, close-body-shape) the model
-records the RFC's required outcome:
+records the RFC's required outcome, and for the initiate input (this
+endpoint's own Close, 7.1.3) initiate_trans records the state it enters:
 
   * the WIRE -- the Close frame the endpoint MUST/SHOULD/MAY send in response
     (Section 5.5.1 for the echo and its code; Section 7.4 for which codes may
@@ -18,6 +19,9 @@ records the RFC's required outcome:
   * the RESOLUTION -- the WebSocket Connection Close Code (Section 7.1.5);
   * the DISPOSITION -- whether the closure is clean (the handshake completed)
     or a failure (Section 7.1.4 / 7.1.7).
+
+The machine's full alphabet is the 17 close-body shapes plus the initiate
+input; close_trans covers the shapes, initiate_trans the initiate step.
 
 The implementation is the target this validates, never the source of these
 rules. Where the implementation deviates, the divergence is a finding the
@@ -241,6 +245,33 @@ def close_trans(state, shape):
         return CLOSED, outcomes(OPEN, shape), rfc
     # CLOSING
     return CLOSED, outcomes(CLOSING, shape), "RFC 6455 5.5.1, 7.1.2"
+
+
+def initiate_trans(state):
+    """The initiate step (RFC 6455 7.1.3): this endpoint sends its own
+    Close, starting the closing handshake. OPEN enters CLOSING (we have
+    sent a Close, so the handshake is started); CLOSING and CLOSED are
+    no-ops (5.5.1 requires exactly one Close frame per endpoint, and
+    CLOSED is absorbing). The code we send is the endpoint's choice (the
+    machine models the shape, not the policy), so the outcome carries the
+    wire kind "coded" with no code, and the resolution is open until both
+    frames have been exchanged (7.1.5)."""
+    if state == OPEN:
+        return CLOSING, [dict(wire="coded", code=None, disposition="clean",
+                              resolution=None, mod="must", id=None,
+                              note="7.1.3: sending the Close starts the closing handshake; "
+                                   "the code is the endpoint's choice")], \
+            "RFC 6455 7.1.3"
+    if state == CLOSING:
+        return CLOSING, [dict(wire="none", code=None, disposition="clean",
+                              resolution=None, mod="must", id=None,
+                              note="5.5.1: the endpoint has already sent its Close; "
+                                   "no second is required")], \
+            "RFC 6455 5.5.1, 7.1.3"
+    return CLOSED, [dict(wire="none", code=None, disposition="clean",
+                         resolution=None, mod="must", id=None,
+                         note="7.1.4: CLOSED is absorbing -- there is no connection left to close")], \
+        "RFC 6455 7.1.4"
 
 
 # --- Concrete wire encoding -------------------------------------------------

@@ -70,9 +70,14 @@ def emit_model():
         for f in C.FRAME_NAMES:
             to, _, _ = C.close_trans(s, f)
             a("    state=%s & shape=%s : %s;" % (s, f, to))
-    # 7.1.2/7.1.3: sending our own Close starts the handshake and puts the
-    # connection in CLOSING, where it waits for the peer's answer.
-    a("    state=%s & initiate=YES : %s;" % (C.OPEN, C.CLOSING))
+    # The initiate input (7.1.3): this endpoint's own Close starts the
+    # handshake; the transitions come from the machine (initiate_trans),
+    # so the SMV and the machine's own reading share one source of
+    # truth (the CLOSING/CLOSED no-ops were implicit in the fallthrough
+    # before and are made explicit).
+    for s in C.STATES:
+        to_i, _o, _rfc = C.initiate_trans(s)
+        a("    state=%s & initiate=YES : %s;" % (s, to_i))
     a("    TRUE : state;")
     a("  esac;")
     a("")

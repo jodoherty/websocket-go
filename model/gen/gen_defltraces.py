@@ -12,7 +12,9 @@ For each target transition (FROM, FRAME):
      ReadEvent results (message payload reconstructed: plain messages
      carry the concatenation of their frames' payloads, compressed
      messages the concatenation of their frames' DECOMPRESSED chunks);
-  3. cross-check reachability against the independent nuXmv encoding of
+  3. cross-check reachability against the independent nuXmv encodings,
+     both wire layers (the implementation's dynamics and the strict
+     RFC 7692 7.2.1 layer, the rfcMode blocks' reachability claims);
      the same model: the property G !( (prev_asm=FROM) & (fr=FRAME) )
      must be violated (the transition must be reachable), else the two
      encodings disagree and generation fails;
@@ -238,17 +240,21 @@ def build_trace(tid, from_state, frame, frames, side):
     return tr
 
 
-def reachable_closure(targets_):
-    """The reachable states plus their one-step closure: the state space
-    the cross-check model needs (see gen_defmodel.emit_model for why the
-    full table is pruned and why the pruning is sound in both
-    directions)."""
+def reachable_closure(targets_, mode="impl"):
+    """The reachable states plus their one-step closure under `mode`
+    dynamics: the state space the cross-check model needs (see
+    gen_defmodel.emit_model for why the full table is pruned and why
+    the pruning is sound in both directions). The closure is computed
+    per layer: the strict routing of pending histories reaches states
+    the implementation's dynamics do not (and vice versa), so the two
+    closures differ; the pruning is sound within each layer (a target's
+    minimal prefix stays inside that layer's own reachable set)."""
     reach = {D.IDLE}
     stack = [D.IDLE]
     while stack:
         s = stack.pop()
         for f in D.FRAME_NAMES:
-            to = D.trans(s, f)[0]
+            to = D.trans(s, f, mode)[0]
             if to == D.TERM or to in reach:
                 continue
             reach.add(to)
@@ -256,19 +262,22 @@ def reachable_closure(targets_):
     closure = set(reach) | {D.TERM}
     for s in reach:
         for f in D.FRAME_NAMES:
-            closure.add(D.trans(s, f)[0])
+            closure.add(D.trans(s, f, mode)[0])
     return [s for s in D.STATES if s in closure]
 
 
-def crosscheck_reachability(targets_):
-    """Verify, with the independent nuXmv encoding, that every target
-    transition is reachable. Returns {tid: reachable_bool}."""
-    states = reachable_closure(targets_)
-    models = tempfile.mkdtemp(prefix="defl_xc_")
+def crosscheck_reachability(targets_, mode="impl"):
+    """Verify, with the independent nuXmv encoding of the `mode` wire
+    layer, that every target transition's reachability agrees with the
+    layer's own dynamics (the frames_for claim: a transition is
+    reachable iff the layer has a minimal prefix for it). Returns
+    {tid: reachable_bool} (the nuXmv side)."""
+    states = reachable_closure(targets_, mode)
+    models = tempfile.mkdtemp(prefix="defl_xc_" + mode)
     for from_state, frame in targets_:
         name = tid_of(from_state, frame)
         with open(os.path.join(models, name + ".smv"), "w") as fh:
-            fh.write(M.emit_model(states) + "\n" + M.emit_target_property(from_state, frame))
+            fh.write(M.emit_model(states, mode) + "\n" + M.emit_target_property(from_state, frame))
     script = "for f in /src/models/*.smv; do printf 'check_ltl\\nexit\\n' | nuXmv \"$f\" > \"$f.out\" 2>&1; done"
     proc = subprocess.run(
         ["podman", "run", "--rm", "-v", models + ":/src/models:Z", CONTAINER, "sh", "-c", script],
@@ -315,6 +324,23 @@ def main():
 
     print("cross-checking reachability with nuXmv ...", file=sys.stderr)
     reach = crosscheck_reachability(targets_)
+
+    # The strict layer's reachability claims (the rfcMode blocks'
+    # "reachable" flag) cross-checked against the independent nuXmv
+    # encoding of the rfc dynamics, the same both-directions rule:
+    # a state the alphabet cannot reach under the strict reading must
+    # be unreachable there too, and every rfc minimal prefix must
+    # exist in the independent model.
+    print("cross-checking the rfc layer's reachability with nuXmv ...", file=sys.stderr)
+    rfc_reach = crosscheck_reachability(targets_, "rfc")
+    for from_state, frame in targets_:
+        name = tid_of(from_state, frame)
+        rfc_frames = frames_for(from_state, frame, "rfc")
+        if rfc_frames is None:
+            if rfc_reach.get(name, False):
+                sys.exit("model disagreement (rfc): (%s,%s) unreachable in Python but reachable in nuXmv" % (from_state, frame))
+        elif not rfc_reach.get(name, True):
+            sys.exit("model disagreement (rfc): (%s,%s) reachable in Python but unreachable in nuXmv" % (from_state, frame))
 
     count = 0
     built = []

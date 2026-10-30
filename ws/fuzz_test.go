@@ -93,6 +93,12 @@ func FuzzSessionRead(f *testing.F) {
 	for _, s := range fuzzStreamSeeds() {
 		f.Add(s)
 	}
+	// The model-seeded corpus: the committed model-based traces' frame
+	// streams (the model's minimal witnesses for every (state, frame)
+	// cell; ws/fuzzmodel_test.go).
+	for _, s := range modelFuzzSeeds() {
+		f.Add(s)
+	}
 	f.Fuzz(func(_ *testing.T, data []byte) {
 		for _, isClient := range []bool{true, false} {
 			for _, compressed := range []bool{true, false} {
@@ -122,6 +128,12 @@ func FuzzSessionRead(f *testing.F) {
 // writes after close. Every call must simply return; a panic is a bug.
 func FuzzRawTraffic(f *testing.F) {
 	for _, s := range fuzzStreamSeeds() {
+		f.Add(s)
+	}
+	// The model-seeded corpus (ws/fuzzmodel_test.go): the committed
+	// model-based traces' frame streams, mutated around the model's
+	// own state witnesses.
+	for _, s := range modelFuzzSeeds() {
 		f.Add(s)
 	}
 	f.Fuzz(func(_ *testing.T, data []byte) {

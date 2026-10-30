@@ -235,13 +235,28 @@ code would still be caught: the model expects the *peer's* code.
 - **P5 (echo consistency).** `OPEN` answers; `CLOSING` never sends a second Close.
 - **P6 (invalid → 1002).** Every invalid shape resolves to 1002, never the
   peer's invalid code.
+- **P7 (the initiate step).** `OPEN` initiates into `CLOSING` (§7.1.3);
+  `CLOSING` and `CLOSED` are no-ops. The outcome carries the wire kind
+  without a code — the initiator's code is the endpoint's choice, not
+  modeled — and a clean disposition.
 
 `make close-mbt-gen` additionally cross-checks every `(state, shape)`
 transition's reachability against an independent nuXmv encoding of the same
 machine; the two encodings must agree or generation fails. Because `CLOSING` is
 reached by *initiation* rather than by a frame arriving, the SMV model has an
 `initiate` input alongside the peer's free-choice `shape` — without it the
-entire initiating half of the handshake would be unmodelled.
+entire initiating half of the handshake would be unmodelled. The initiate
+transitions come from `closehandshake.initiate_trans` (the machine's own
+dynamics, §7.1.3), so the SMV and the machine share one source of truth
+(the CLOSING and CLOSED no-ops are explicit rows rather than fallthroughs).
+
+The machine is registered in the implementation-model overlay with an empty
+override set: its ledger is empty (zero accepted warnings), so the zero-
+difference claim is the computed one — `make impl-model` sweeps its 54 cells
+(3 states × 18 inputs: the 17 shapes plus initiate) in both modes. Its two
+declared differences (`DIFF:closing-control-writes`, `DIFF:abrupt-end-1006`)
+live outside this alphabet: the sweep makes explicit that the grid carries
+no cell for a peer ping in `CLOSING` or an eof mid-frame.
 
 ## What the MBT tests vs. defers
 

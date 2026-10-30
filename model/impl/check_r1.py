@@ -23,6 +23,12 @@ import overlay  # noqa: E402
 # machine -> the DIFF ids that rewrite this machine's steps
 ATTRIBUTED = {
     "common": set(),
+    # The close-handshake machine: its ledger is empty (zero accepted
+    # warnings), so zero difference is the computed claim; its two
+    # declared differences (closing-control-writes, abrupt-end-1006)
+    # live outside its alphabet and are attributed to the machines
+    # that carry those inputs once their alphabets widen.
+    "close": set(),
     # The rsv1 machine's two difference families (pinned by W9 in
     # deflate.self_check; the witness cells are the sweep's):
     "deflate": {"DIFF:deflate-malformed-tables", "DIFF:deflate-stream-incomplete"},

@@ -1,8 +1,13 @@
 """Emit the nuXmv (SMV) model of the RSV1 / compressed-message machine.
 
-Derived entirely from deflate.trans, so the formal model and the
-expected-outcome annotations on the traces share one source of truth
-(same pattern as gen_model.py for the reassembly machine).
+Derived entirely from deflate.trans, in both wire layers, so the formal
+models and the expected-outcome annotations on the traces share one
+source of truth (same pattern as gen_model.py for the reassembly
+machine): emit_model(mode="impl") is the implementation's dynamics
+(the layer the committed traces replay live) and emit_model(mode="rfc")
+is the strict RFC 7692 7.2.1 layer (the rfcMode blocks of the traces)
+-- two independent encodings of the two readings, the same evidence
+class the other machines carry.
 
 State variables (VAR):
   asm       machine state after the last processed frame
@@ -33,7 +38,7 @@ BUDGET = 6
 NONE = "NONE"
 
 
-def emit_model(states=None):
+def emit_model(states=None, mode="impl"):
     """The SMV model of the machine.
 
     `states` restricts the model's state space to a subset; the cross-
@@ -45,7 +50,12 @@ def emit_model(states=None):
     reachability cross-check: every target is reachable, so every
     minimal prefix stays inside the reachable set, and any script the
     pruned model finds is also a script of the full model (same
-    transition function on the same states)."""
+    transition function on the same states). `mode` selects the wire
+    layer; the closure is computed per layer (the strict routing of
+    pending histories reaches states the implementation's dynamics do
+    not, and vice versa -- the pruning is sound per layer: every
+    target's minimal prefix stays inside that layer's own reachable
+    set)."""
     ss = states if states is not None else D.STATES
     L = []
     a = L.append
@@ -71,12 +81,13 @@ def emit_model(states=None):
     a("")
     a("  next(prev_asm) := asm;")
     a("")
-    # next(asm) applies the machine's transition on the frame being sent.
+    # next(asm) applies the machine's transition on the frame being sent,
+    # in the selected wire layer.
     a("  next(asm) := case")
     a("    step >= %d : asm;" % BUDGET)
     for s in ss:
         for f in D.FRAME_NAMES:
-            to, _, _, _ = D.trans(s, f)
+            to = D.trans(s, f, mode)[0]
             a("    asm=%s & fr=%s : %s;" % (s, f, to))
     a("    TRUE : asm;")
     a("  esac;")

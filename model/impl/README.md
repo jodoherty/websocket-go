@@ -24,7 +24,10 @@ directions. One machine with a mode parameter, not two copies:
 `model/impl/overlay.py` declares outcome overrides over `model/gen/`,
 and the difference set is derived rather than hand-maintained. The
 sweep is `make impl-model`, in the gate: `common` (1,656 cells, zero
-differ — the reassembly machine matches the RFC literally), `deflate`
+differ — the reassembly machine matches the RFC literally), `close`
+(54 cells, zero differ — the close-handshake machine's empty ledger is
+the computed claim: its two declared differences live outside its
+alphabet), `deflate`
 (28,967 cells, 1,167 differ under the two declared families above),
 `deflstream` (the stream table's 65,792 rows, 5,376 differ under the
 four families their spec faults name, pinned by check_deflstreamprops
@@ -134,3 +137,16 @@ lit-badcode) are exactly what the deflstate ledger accepts. The
 part-2 byte-granular machine itself (`deflate_state`, Q1–Q4) is the
 implementation's streaming model by construction; its spec deltas are
 named at that trace level, so it needs no mode split.
+
+Every machine in `model/gen/` now has its overlay registered
+(reassembly, close-handshake, RSV1, stream table, state machine),
+and both wire layers of the RSV1 machine carry independent nuXmv
+encodings (`make defl-gen` cross-checks the strict layer's
+reachability claims against the SMV emitted from its dynamics, the
+same evidence class the other machines carry). What remains at the
+machine level is the declared-but-uncomputable pair:
+DIFF:closing-control-writes and DIFF:abrupt-end-1006, whose inputs
+(a peer ping during CLOSING; an eof mid-frame) the close and
+reassembly alphabets do not yet carry — retiring them is an
+abstraction change in `model/gen/` (an RFC-cited axis), after which
+their cells exist and the sweep attributes them.

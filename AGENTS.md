@@ -216,11 +216,12 @@ make model-hygiene # verification-artifact hygiene: the RFC machines stay
                 # difference table stays attributed, evidenced and uniquely
                 # named (cmd/modelgate, static, the cheapest target in the set)
 make impl-model  # R1: sweep every cell of each overlaid machine in both
-                # modes (the reassembly grid, the RSV1 grid, the stream
-                # table's 65,792 rows, the state machine's 91 witness
-                # cells); the computed M_R/M_I difference must equal the
-                # attribution in model/impl/DIFFERENCES.json, in both
-                # directions (a static Python sweep; no container)
+                # modes (the reassembly grid, the close-handshake grid,
+                # the RSV1 grid, the stream table's 65,792 rows, the
+                # state machine's 91 witness cells); the computed M_R/M_I
+                # difference must equal the attribution in
+                # model/impl/DIFFERENCES.json, in both directions (a
+                # static Python sweep; no container)
 make model       # frame-reassembly machine: model properties + trace fidelity
 make close-model # close-handshake machine: model properties + trace fidelity
 make deflate-model # RSV1/compressed-message machine: model properties +
@@ -309,8 +310,18 @@ ws/fuzz_test.go     fuzz targets: FuzzReadFrame (codec safety) plus six
                     negotiation parsers (FuzzCompressionParams), subprotocol
                     selection/echo (FuzzSubprotocolNegotiation), the client
                     101-response parser (FuzzHandshakeResponse), and Dial
-                    URL→target resolution with CRLF-injection invariants
+                    URL→target resolution with CRLF-injection invariants;
+                    the connection-level targets additionally seed from
+                    the committed model-based traces (ws/fuzzmodel_test.go)
+                    — the model's minimal witnesses for every (state,
+                    frame) cell, so the corpus starts where the model says
+                    hard-to-reach states live
                     (FuzzDialURL)
+ws/fuzzmodel_test.go  the model-seeded fuzz corpus: reads the committed
+                    model-based traces (ws/testdata/mbt, closehandshake,
+                    deflate, deflstate) and hands their frame streams
+                    (the model's minimal state witnesses) to the
+                    connection-level fuzz targets as seeds
 ws/keepalive_test.go keepalive probe state machine + timeout classification
 ws/keepalive_synctest_test.go keepalive read loop on a fake clock
                     (testing/synctest): exact probe/kill/refresh timelines,
@@ -552,7 +563,7 @@ doc/STATES.md     the frame-reassembly state machine: the RFC 6455
 doc/CLOSE-HANDSHAKE.md the close-handshake state machine: the RFC's OPEN/
                     CLOSING/CLOSED states, the Shutdown/read/Close mapping to
                     §7.1.1's worked example, the MUST/SHOULD/MAY table, the
-                    properties (P1-P6), and the §7.1.2 finding that drove the
+                    properties (P1-P7), and the §7.1.2 finding that drove the
                     Shutdown/Close split
 doc/DEFLATE-MACHINE.md the RSV1 / compressed-message state machine: RFC 7692
                     6's framing rules on the reassembly machine, the (wire,
@@ -573,7 +584,9 @@ model/impl/     the implementation model M_I (doc/MODEL-HYGIENE.md): model/gen/
                 and the machine divergence allowlists (ws/testdata/*/DIFFS
                 .json, the ids the committed traces fire); the
                 machine-level sweep (make impl-model, in the gate)
-                covers the reassembly machine (zero difference), the RSV1
+                covers the reassembly machine (zero difference), the
+                close-handshake machine (zero difference, its declared
+                differences live outside its alphabet), the RSV1
                 machine (the two declared deflate families), the DEFLATE
                 stream table (its four lenient-acceptance families,
                 attributed by spec fault), and the state machine's
@@ -619,16 +632,22 @@ model/          model-based validation suite (doc/STATES.md): the RFC 6455
                 gen/check_traces.py committed-trace <-> model consistency,
                                  pure Python
                 gen/closehandshake.py the close-handshake machine: the RFC's
-                                 three states over 17 close-body shapes, with
-                                 the §5.5.1/§7.1.x citations (independent of
-                                 common.py — a different machine)
-                gen/gen_closemodel.py emits the close SMV from closehandshake
-                                 (includes the `initiate` input: CLOSING is
-                                 reached by sending, not only by receiving)
+                                 three states over 17 close-body shapes
+                                 plus the initiate input (initiate_trans,
+                                 §7.1.3: this endpoint's own Close enters
+                                 CLOSING), with the §5.5.1/§7.1.x
+                                 citations (independent of common.py — a
+                                 different machine)
+                gen/gen_closemodel.py emits the close SMV from
+                                 closehandshake (the initiate transitions
+                                 delegate to closehandshake.initiate_trans
+                                 — the SMV and the machine share one
+                                 source of truth)
                 gen/gen_closetraces.py one JSON per (state, shape, side),
                                  cross-checked against nuXmv -> ws/testdata/
                                  closehandshake/
-                gen/check_closeprops.py close-model self-consistency (P1-P6)
+                gen/check_closeprops.py close-model self-consistency
+                                 (P1-P7, incl. the initiate step)
                 gen/check_closetraces.py close-trace <-> model consistency
                 gen/deflate.py   the RSV1 / compressed-message machine
                                  (doc/DEFLATE-MACHINE.md): RFC 7692 6 on top of
@@ -699,9 +718,12 @@ model/          model-based validation suite (doc/STATES.md): the RFC 6455
                                  (generated by the Go oracle test; the same
                                  code the traces replay against)
                 gen/gen_defmodel.py emits the RSV1 SMV from deflate.trans
+                                 in both wire layers (the implementation's
+                                 dynamics and the strict rfc layer)
                 gen/gen_defltraces.py one JSON per (transition, side),
-                                 cross-checked against nuXmv -> ws/testdata/
-                                 deflate/
+                                 cross-checked against nuXmv in both wire
+                                 layers (the rfcMode reachability claims
+                                 included) -> ws/testdata/deflate/
                 gen/check_deflprops.py RSV1 model self-consistency (P1/P2/P6
                                  placement/P7/P8 stickiness/RX audit,
                                  completeness/encoding)

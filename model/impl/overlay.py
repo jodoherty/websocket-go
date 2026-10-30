@@ -28,15 +28,17 @@ DIFFERENCES.json lives somewhere else.
   * DIFF:closing-control-writes and DIFF:abrupt-end-1006 are about inputs the
     close-handshake and reassembly alphabets do not yet carry (a peer ping during
     CLOSING, an eof that lands mid-frame), so they are outside M_R's
-    (state, input) grid rather than a rewrite of one of its cells;
+    (state, input) grid rather than a rewrite of one of its cells; the close
+    machine's registered sweep makes that explicit (its grid carries no such
+    cell, so its zero-difference claim is computed, not assumed);
   * the three safety envelopes and DIFF:http10-upgrade are not frame-step
     behavior at all -- they are cost bounds and a handshake rule.
 
 check_r1.py verifies exactly this partition: it sweeps every (state, frame) of a
 machine in both modes and requires the computed difference set to equal the ids
 attributed to that machine, in both directions. An empty set that really is empty
-is a finding worth having -- it is the proof that the reassembly machine matches
-the RFC literally.
+is a finding worth having -- it is the proof that the reassembly and the
+close-handshake machines match the RFC literally.
 """
 
 import sys
@@ -44,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gen"))
 
+import closehandshake  # noqa: E402  (the close-handshake machine; read-only)
 import common  # noqa: E402  (the RFC machine, read-only)
 import deflate  # noqa: E402  (the RSV1 machine; its rfc layer is this machine's M_R)
 import deflate_stream  # noqa: E402  (the stream classifiers; the table machine's layers)
@@ -191,8 +194,31 @@ def _deflstate_difference(diff_id):
     return predicate
 
 
+class _Close:
+    """The close-handshake machine as an overlay machine: its cells are
+    the (state, input) grid over the RFC's own three states and its
+    full alphabet -- the 17 close-body shapes plus the initiate input
+    (this endpoint's own Close, 7.1.3). The machine is a literal
+    RFC transformation (P1-P7, the nuXmv cross-check), so its rfc
+    reading is the machine itself and the impl reading applies only
+    the declared overrides -- which are empty: this machine's ledger
+    is empty (zero accepted warnings), so zero-difference is the
+    computed claim. The two declared close-related differences
+    (DIFF:closing-control-writes, DIFF:abrupt-end-1006) live outside
+    this alphabet (a peer ping during CLOSING; an eof mid-frame): the
+    sweep makes that explicit, the grid simply has no cells for them."""
+
+    STATES = closehandshake.STATES
+    FRAMES = closehandshake.FRAME_NAMES + ["initiate"]
+
+    def trans(self, state, frame):
+        if frame == "initiate":
+            return closehandshake.initiate_trans(state)
+        return closehandshake.close_trans(state, frame)
+
+
 MACHINES = {"common": common, "deflate": _Rsv1(), "deflstream": _DeflStream(),
-            "deflstate": _DeflState()}
+            "deflstate": _DeflState(), "close": _Close()}
 
 # machine -> {DIFF id: predicate over (state, frame, outcome) -> rewritten outcome}
 #

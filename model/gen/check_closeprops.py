@@ -16,6 +16,10 @@ independent of the implementation:
   P5  echo consistency: for OPEN on a well-formed Close, the expected wire
       echoes the received code (or is empty for 1005), and never carries a
       must-not-set code.
+  P6  the invalid Close resolves to 1002, never the peer's invalid code.
+  P7  the initiate step: OPEN initiates into CLOSING (7.1.3), CLOSING and
+      CLOSED are no-ops; the outcome carries the wire kind without a code
+      (the initiator's code is the endpoint's choice, not modeled).
 
 A failure here means the model (and the traces it generates) is wrong; fix
 closehandshake.py, regenerate the traces, and re-run.
@@ -106,11 +110,31 @@ def main():
             if C.resolution(C.OPEN, f) != C.CODE_PROTOCOL:
                 failures.append("P6: OPEN + %s resolution %d != 1002" % (f, C.resolution(C.OPEN, f)))
 
+    # P7: the initiate step: OPEN initiates into CLOSING (7.1.3); CLOSING
+    # and CLOSED are no-ops. The outcome carries the wire kind with no
+    # code (the initiator's code is the endpoint's choice, not modeled)
+    # and a clean disposition (the endpoint closes of its own will).
+    for s in C.STATES:
+        to7, outs7, _rfc = C.initiate_trans(s)
+        want7 = {C.OPEN: C.CLOSING, C.CLOSING: C.CLOSING,
+                 C.CLOSED: C.CLOSED}[s]
+        if to7 != want7:
+            failures.append("P7: initiate_trans(%s) -> %s (want %s)" % (s, to7, want7))
+        if not outs7:
+            failures.append("P7: initiate_trans(%s) has no outcome" % s)
+        for o in outs7:
+            if o["wire"] not in ("none", "coded"):
+                failures.append("P7: initiate_trans(%s) wire %r unknown" % (s, o["wire"]))
+            if o["code"] is not None:
+                failures.append("P7: initiate_trans(%s) carries code %r (the endpoint's choice is not modeled)" % (s, o["code"]))
+            if o["disposition"] != "clean":
+                failures.append("P7: initiate_trans(%s) disposition %r (the endpoint closes of its own will)" % (s, o["disposition"]))
+
     if failures:
         for line in failures:
             print("FAIL", line, file=sys.stderr)
         sys.exit("close model check failed (%d)" % len(failures))
-    print("close model check: P1-P6 pass (%d states x %d shapes)"
+    print("close model check: P1-P7 pass (%d states x %d shapes + initiate)"
           % (len(C.STATES), len(C.FRAME_NAMES)))
 
 

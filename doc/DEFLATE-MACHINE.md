@@ -27,7 +27,9 @@ RFC 7692 6/6.1/6.2 (+ RFC 6455 5, RFC 3629 3-4)
                         + the DEFLATE wire encoding (per-fragment
                         complete-stream form, RFC 7692 7.2.1/7.2.3.5)
         +--> gen_defmodel.py     --> SMV model (nuXmv encoding, IVAR peer;
-                                     state-pruned for the nuXmv BDD limit)
+                                     state-pruned for the nuXmv BDD limit),
+                                     both wire layers (impl dynamics and
+                                     the strict rfc layer)
         +--> check_deflprops.py  --> W1-W7 wire invariants (self-check in
                         deflate.py), P1/P2/P6/P7/P8/RX, completeness,
                         encoding round-trip (pure Python)
@@ -253,9 +255,14 @@ Checked by `make deflate-model` (pure Python, no container):
   plain/compressed counts (0..limit, plus the saturating overflow count)
   are reachable.
 
-`gen_defltraces.py` additionally cross-checks, with the independent nuXmv
-encoding, that every target transition is reachable (and that Python and
-SMV agree).
+`gen_defltraces.py` additionally cross-checks, with the independent
+nuXmv encodings, that every target transition's reachability agrees in
+both wire layers: the implementation's dynamics and the strict rfc
+layer (whose reachability claims are the `rfcMode` blocks' "reachable"
+flag). The two closures differ -- the strict routing of pending
+histories reaches states the implementation's dynamics do not -- so
+each model is pruned per layer, and a disagreement in either encoding
+fails generation.
 
 ## Trace generation
 
@@ -266,7 +273,8 @@ For each target transition `(FROM, FRAME)`, `gen_defltraces.py`:
    results — the delivered payload is the concatenation of the
    fragments' wire payloads (plain message) or of their DECOMPRESSED
    chunks (compressed message, RFC 7692 6.2);
-3. cross-checks reachability against nuXmv;
+3. cross-checks reachability against the independent nuXmv encodings,
+   both wire layers (the rfc layer's claims are the rfcMode blocks');
 4. emits one JSON trace per side (server, client), carrying
    `maxMessageSize` so the concrete replay uses exactly the modeled
    limit.
@@ -374,7 +382,12 @@ strict reading of the same cell, with its own prefix frames — the rfc
 dynamics routes pending histories through the pair states, so the
 prefixes can differ; a state the alphabet cannot reach under the
 strict dynamics carries no prefix and is pinned by the sweep instead).
-A cell whose layers differ carries the `divergence` field naming the
+The strict layer's reachability claims are cross-checked against an
+independent nuXmv encoding of the rfc dynamics (`make defl-gen` emits
+both encodings; the rfc closure is not a subset of the implementation's
+-- the strict routing reaches states the implementation's dynamics do
+not -- so each model is pruned per layer). A cell whose layers differ
+carries the `divergence` field naming the
 DIFFERENCES.json entry, checked by the replay against
 `ws/testdata/deflate/DIFFS.json` (the machine's divergence allowlist,
 regenerated with the traces; an id that fires on no trace is stale) and
