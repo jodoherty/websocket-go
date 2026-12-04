@@ -426,6 +426,88 @@ func TestWriteRejectsDataStartDuringFragment(t *testing.T) {
 	}
 }
 
+// TestWriteFragmentedMessageAccounting pins the write-side per-message
+// accounting: a fragmented message is bounded as a whole, exactly as the
+// read side bounds its reassembly. A continuation whose arrival would push
+// the running total past the limit is refused before it reaches the wire —
+// and the refused sequence stays refused (the fragments already written
+// remain on the wire, so starting a new data message would corrupt the
+// peer's view; ending the connection is the honest escape).
+func TestWriteFragmentedMessageAccounting(t *testing.T) {
+	t.Parallel()
+
+	// The full chain through one message boundary.
+	chain := func() (*RawConn, *fakeConn) {
+		fc := &fakeConn{}
+		return newRawConn(fc, fc, true, 10, 0, 0), fc
+	}
+
+	t.Run("within limit", func(t *testing.T) {
+		t.Parallel()
+		raw, _ := chain()
+		startErr := raw.WriteFrame(OpBinary, make([]byte, 6), true)
+		if startErr != nil {
+			t.Fatalf("fragment start: %v", startErr)
+		}
+		// A 4-byte final fragment brings the total to exactly 10.
+		finalErr := raw.WriteFrame(OpContinuation, make([]byte, 4), false)
+		if finalErr != nil {
+			t.Fatalf("final fragment within limit: %v", finalErr)
+		}
+	})
+	t.Run("over limit refused", func(t *testing.T) {
+		t.Parallel()
+		raw, fc := chain()
+		startErr := raw.WriteFrame(OpBinary, make([]byte, 6), true)
+		if startErr != nil {
+			t.Fatalf("fragment start: %v", startErr)
+		}
+		wireBefore := len(fc.written)
+		err := raw.WriteFrame(OpContinuation, make([]byte, 6), false)
+		if err == nil || !errors.Is(err, errMessageTooBig) {
+			t.Fatalf("over-limit continuation: %v, want errMessageTooBig", err)
+		}
+		if !strings.Contains(err.Error(), "message of 12 bytes exceeds the 10 byte limit") {
+			t.Fatalf("error = %q, want the 12-byte message called out against the 10-byte limit", err.Error())
+		}
+		// The refused fragment never reached the wire: the peer still
+		// holds exactly the start frame.
+		if len(fc.written) != wireBefore {
+			t.Fatalf("wire grew by %d bytes for a refused fragment", len(fc.written)-wireBefore)
+		}
+		// The sequence stays open and tracked: a new data message is
+		// refused as in progress, while a 4-byte final fragment (the
+		// running total 10, exactly the limit) goes out — the wire never
+		// carries a message the limit would refuse.
+		newErr := raw.WriteFrame(OpBinary, []byte("new"), false)
+		if newErr == nil || !errors.Is(newErr, errProtocol) {
+			t.Fatalf("new message mid-sequence after refusal: %v, want errProtocol", newErr)
+		}
+		finalErr := raw.WriteFrame(OpContinuation, make([]byte, 4), false)
+		if finalErr != nil {
+			t.Fatalf("final fragment within limit: %v", finalErr)
+		}
+	})
+	t.Run("state resets after completion", func(t *testing.T) {
+		t.Parallel()
+		raw, _ := chain()
+		frameErr := raw.WriteFrame(OpText, []byte("hello"), false)
+		if frameErr != nil {
+			t.Fatalf("single-frame text: %v", frameErr)
+		}
+		// A fresh fragmented chain on the same connection is legal, and
+		// completes.
+		startErr := raw.WriteFrame(OpBinary, make([]byte, 4), true)
+		if startErr != nil {
+			t.Fatalf("fragment start after completion: %v", startErr)
+		}
+		finalErr := raw.WriteFrame(OpContinuation, make([]byte, 6), false)
+		if finalErr != nil {
+			t.Fatalf("final fragment after completion: %v", finalErr)
+		}
+	})
+}
+
 // TestReadFrameRejectsNonminimalLength: RFC 6455 §5.2 requires the smallest
 // length encoding. The 16-bit form below 126 and the 64-bit form below 65536
 // must be rejected; the canonical boundary forms stay accepted.

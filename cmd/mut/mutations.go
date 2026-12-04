@@ -492,6 +492,13 @@ func frameGuardMutations() []mutation {
 			Replacement: "c.fragWriting = true",
 			Invariant:   "a complete frame must clear the fragmentation state; sticky state forbids legal continuations later",
 		},
+		{
+			Name:        "write-fragment-limit-flip",
+			Pattern:     "if total > c.fc.maxMsg {",
+			Replacement: "if total < c.fc.maxMsg {",
+			Invariant: "a fragmented message may not be written past MaxMessageSize; " +
+				"inverting accepts messages the limit would refuse",
+		},
 	}
 }
 

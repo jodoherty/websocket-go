@@ -2374,11 +2374,16 @@ type RawConn struct {
 	deflater    *flate.Writer
 	compressBuf *bytes.Buffer
 
-	// fragWriting is write-path fragmentation state, under c.mu: set while
-	// a WriteFrame sequence with more=true is in progress, so a
-	// continuation frame can only follow a start frame this connection
-	// sent (RFC 6455 §5.4).
+	// fragWriting and fragBytes are write-path fragmentation state,
+	// under c.mu: set while a WriteFrame sequence with more=true is in
+	// progress, so a continuation frame can only follow a start frame
+	// this connection sent (RFC 6455 §5.4). fragBytes is the running total
+	// of the in-flight message's payloads, so the running message cannot
+	// exceed the message limit — the write side mirrors handleData's
+	// read-side per-message accounting. The fragments stay tracked across
+	// refused frames, so a refusal never washes the accounting away.
 	fragWriting bool
+	fragBytes   int64
 
 	// Read-side scratch, touched by the pumping goroutine only: the
 	// re-used decompressor ([flate.Resetter]) and its output, lazily
@@ -3168,6 +3173,18 @@ func (c *RawConn) clearWriteDeadline() {
 // uncompressed: permessage-deflate applies to whole messages, and only
 // [RawConn.WriteMessage] compresses.
 //
+// The message-level bound applies to a fragmented message as a whole, not
+// frame by frame: WriteFrame tracks the running total of the in-flight
+// message, and a continuation whose arrival would push it past the
+// connection's message limit is refused before it goes out — the same
+// per-message accounting the read side enforces on reassembly. A refused
+// fragment changes nothing already written: the fragments that went out
+// stay on the wire, the sequence stays open, and the app may still finish
+// the message with a final fragment whose running total fits (or end the
+// connection) — but it must not start a new data message, because the
+// partial message on the wire would leave the peer unable to reassemble
+// it. Control frames and the closing handshake are unaffected.
+//
 // State, by frame type: while the closing handshake is in flight the data opcodes
 // are refused with [ErrClosed] (§5.5.1 allows no more data after a Close is sent)
 // while OpPing and OpPong still write — §5.5.2 owes that answer until a Close is
@@ -3199,11 +3216,21 @@ func (c *RawConn) WriteFrame(opcode Op, payload []byte, more bool) error {
 
 		return fmt.Errorf("%w: a fragmented message is in progress; finish it before starting a new one", errProtocol)
 	}
+	// Data frames — continuation, text, and binary, the opcodes 0-2 —
+	// drive the fragmentation state; control frames cannot fragment
+	// and leave the state untouched. A continuation's running total is
+	// checked against the message limit, exactly as the read side
+	// checks handleData's reassembled message; a fragment whose
+	// arrival would exceed the limit is refused before anything is
+	// written, and the refused total is kept so the accounting is not
+	// washed away.
 	if opcode <= OpBinary {
-		// Data frames — continuation, text, and binary, the opcodes 0-2 —
-		// drive the fragmentation state; control frames cannot fragment
-		// and leave the state untouched.
-		c.fragWriting = more
+		fragErr := c.trackFragState(opcode, len(payload), more)
+		if fragErr != nil {
+			c.mu.Unlock()
+
+			return fragErr
+		}
 	}
 	if c.writeTimeout > 0 {
 		_ = c.deadlines.SetWriteDeadline(time.Now().Add(c.writeTimeout))
@@ -3220,6 +3247,33 @@ func (c *RawConn) WriteFrame(opcode Op, payload []byte, more bool) error {
 	c.mu.Unlock()
 
 	return writeErr
+}
+
+// trackFragState applies one data frame to the fragmented-message state:
+// it tracks the running total across the sequence (fragBytes) and refuses
+// a continuation whose arrival would push the reassembled message past the
+// connection's message limit — the write side mirrors handleData's read-
+// side per-message accounting. The refused total is kept, so the
+// accounting is not washed away by the refusal; a sequence that completes
+// (more=false) resets fragBytes to zero with the state. Control frames
+// never reach here. Callers hold c.mu.
+func (c *RawConn) trackFragState(opcode Op, payloadLen int, more bool) error {
+	if opcode == OpContinuation {
+		total := c.fragBytes + int64(payloadLen)
+		if total > c.fc.maxMsg {
+			return fmt.Errorf("%w: message of %d bytes exceeds the %d byte limit",
+				errMessageTooBig, total, c.fc.maxMsg)
+		}
+		c.fragBytes = total
+	} else {
+		c.fragBytes = int64(payloadLen)
+	}
+	c.fragWriting = more
+	if !more {
+		c.fragBytes = 0
+	}
+
+	return nil
 }
 
 // validateRawFrame applies WriteFrame's pre-write validation: the message
