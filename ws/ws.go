@@ -594,6 +594,12 @@ func WithIdleTimeout(d time.Duration) Option {
 // connection is closed). A negative bound is invalid and is replaced by
 // the default, never by "unbounded".
 //
+// The same bound is what a stalled writer also delays on the read side:
+// recording the terminal error takes the write mutex, so a read that has
+// observed EOF or 1006 must wait for a writer holding it before the
+// terminal error is recorded and returned — bounded by this bound when a
+// bound is set, and by the transport otherwise.
+//
 // The bound binds only where the stream enforces write deadlines; over a
 // stream that does not (see [WithIdleTimeout]) a session with a nonzero
 // bound is refused with [ErrNoDeadlineSupport] unless this option is zero.

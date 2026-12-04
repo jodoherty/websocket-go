@@ -304,3 +304,14 @@ frame. The server side needs no equivalent: `net/http` caps *request* headers
 at `MaxHeaderBytes` (1 MiB) before any handler — including the upgrader —
 runs. (pinned by `TestReadHandshakeResponseHead` and
 `TestDialRejectsHeaderFlood`.)
+
+**Termination is assumption-based, not proof-based.** Every "reads always
+terminate" claim in this document rests on the named assumptions in
+`model/live/ASSUMPTIONS.json` — A1 (the peer eventually sends a Close frame
+or ends the transport), A2 (the transport eventually delivers, fails, or
+goes silent past the configured window), A3 (a `DeadlineStream`'s deadlines
+actually fire), A4 (a `WithDialer` connection is honest about its deadlines),
+and A5 (net/http bounds request headers). `model/live/` is a scaffold —
+`make live` prints `SKIPPED` — so today there is no termination verdict citing
+those names; the 1006-resolution and close-frame machinery guarantees that a
+connection that ends does so consistently, not that one must end.

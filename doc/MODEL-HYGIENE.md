@@ -181,7 +181,11 @@ per rule 6, only if it can fail.
   the zero-envelope state, not a failure.
 - **`model/live/` is still a scaffold**: `ASSUMPTIONS.json` carries A1–A5, but
   with no properties written `make live` prints `SKIPPED` and stays out of the
-  gate. It must not be wired to `go test` when it lands (rule 5).
+  gate. It must not be wired to `go test` when it lands (rule 5). Until a
+  property lands with a verdict, every "reads always terminate" claim rests
+  on A1+A2 — the peer eventually closes, and the transport eventually
+  resolves — which is exactly why the ledger names them and why the corollary
+  is stated in `doc/CONFIDENCE.md`.
 
 ## What stays outside all four
 

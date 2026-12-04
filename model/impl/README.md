@@ -74,6 +74,12 @@ these"; a policy change belongs here.
 M_R" for every unpinned id, and the per-id discriminating traces replay the same
 wire under both modes: M_R validates strict mode, M_I validates the default.
 
+**Strict mode is designed, not yet shipped.** No `WithStrictness` option exists
+in the library today, so the strictness axes above are a plan, not a mode:
+`DIFFERENCES.json` entries speaking present tense ("strict mode refuses it")
+describe the behaviour the R1 sweep already measures between M_I and M_R, not
+a toggle in the code. If you go looking for the option, it does not exist yet.
+
 ## Migration
 
 `ws/testdata/*/NOTES.json` stays the mechanism until the domain it belongs to has
