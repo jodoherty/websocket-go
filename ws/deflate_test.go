@@ -264,6 +264,12 @@ func TestDeflateServerNegotiation(t *testing.T) {
 		{offer: ",,", wantExt: ""},
 		{offer: "permessage-deflate; client_max_window_bits", wantExt: deflateResponseHeader},
 		{offer: "permessage-deflate; client_max_window_bits=15", wantExt: deflateResponseHeader},
+		// Offer-side client_max_window_bits is only a hint for the server
+		// (RFC 7692 §7.1.2.2); it never caps this connection, so every
+		// supported value — including the 8–14 range, which the stdlib
+		// compressor cannot produce — is ignored and the extension granted.
+		{offer: "permessage-deflate; client_max_window_bits=8", wantExt: deflateResponseHeader},
+		{offer: "permessage-deflate; client_max_window_bits=14", wantExt: deflateResponseHeader},
 		{offer: "permessage-deflate; server_max_window_bits=15", wantExt: deflateResponseHeader},
 		{offer: "permessage-deflate; server_no_context_takeover", wantExt: deflateResponseHeader},
 		{offer: "permessage-deflate; client_no_context_takeover", wantExt: deflateResponseHeader},

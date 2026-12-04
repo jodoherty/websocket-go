@@ -48,24 +48,31 @@ conventions) stays reference-only.
    mid-stream; likewise the response must not carry
    `client_max_window_bits`, which the offer never did (§7.1.2.2). The
    response *may* set `server_max_window_bits`, even unoffered
-   (§7.1.2.1) — but then the agreed parameter caps this client's
-   compressor (RFC 7692 §7), and the full 15-bit window is the only value
-   this client supports: a cap below it fails the dial, per §7's
-   "client MUST _Fail the WebSocket Connection_" rule for an unsupported
-   configuration.
+   (§7.1.2.1). That parameter configures the server's compressor — and
+   the size of the window this client may use to decompress the messages
+   it receives (§7.2.2) — but it does not cap this client's own
+   compressor: only an agreed `client_max_window_bits` does that, and this
+   client never agrees one (§7.1.2.2 — the offer-side parameter is just a
+   hint the server may ignore). It therefore accepts any 8–15 response-side
+   value and always compresses with the full 32 KiB window.
    No cross-message codec state → no memory growth, no reset protocol,
    one fewer set of MC/DC decisions.
 
-4. **Window bits: accept the default (15); refuse explicit smaller values
-   for that connection.** The stdlib `flate.Writer` always uses a full
-   32 KiB window, so honoring `client_max_window_bits=N` for N < 15 would
-   require a non-stdlib compressor. If a client requests an explicit
-   value < 15, we simply do not answer the extension (the connection
-   works uncompressed — exactly what the RFC allows). The reverse
-   direction is the client-side mirror: a 101 response that sets
-   `server_max_window_bits` below 15 caps this client's own compressor
-   (RFC 7692 §7.1.2.1 allows the parameter in the response even unoffered),
-   so such a dial fails. Measured browser
+4. **Window bits: accept the default (15); decline only a window the
+   compressor cannot honor.** The stdlib `flate.Writer` always uses a full
+   32 KiB window, so honoring a smaller demand is impossible without a
+   non-stdlib compressor. In an offer, `client_max_window_bits` — valued
+   or value-less — is only a hint for the server (§7.1.2.2): it never caps
+   this connection, so we ignore it and still answer the extension.
+   `server_max_window_bits` below 15 demands a compressor window this
+   library cannot produce, so an offer carrying it is declined (no
+   extension in the response; the connection works uncompressed — exactly
+   what the RFC allows). The reverse direction is the client: a 101
+   response that carries `server_max_window_bits` — even unoffered — is
+   accepted for any supported value (8–15): the parameter configures the
+   *server's* compressor and MAY cap this client's decompressor (§7.2.2);
+   it never caps this client's own compressor, which always uses the full
+   window. Measured browser
    traffic never uses an explicit value: Chromium sends the parameter
    without a value (max window = default 15) and Firefox sends no
    parameters at all, so these paths are theoretical in browser traffic;
@@ -159,12 +166,13 @@ New `ws/deflate_test.go` (internal `package ws`, using `newTestConn`/
 
 - **Handshake:** no header; bare token; each parameter individually and
   combined; an unoffered `client_max_window_bits` in a response (valued or
-  value-less) fails the dial; a response that caps `server_max_window_bits`
-  below 15 fails the dial (the full 15-bit window is accepted); unknown
-  extension alongside permessage-deflate (400 — the
-  server fails an extension it does not understand, mirroring the
-  twice-listed case); permessage-deflate listed twice (400 — the RFC says
-  fail).
+  value-less) fails the dial; a response carrying `server_max_window_bits`
+  (valued 8–15, even unoffered) is accepted — the value configures the
+  server's compressor and MAY cap this client's decompressor, never this
+  client's own compressor; unknown extension alongside permessage-deflate
+  (skipped — the handshake completes with no extension, §4.2.2/§9.1);
+  permessage-deflate listed twice (the first honorable alternative wins,
+  RFC 7692 §5.1).
 - **Frame rules:** RSV1 on control frame → 1002; RSV1 on continuation
   → 1002; RSV1 cleared mid-message → 1002; RSV2/3 with the extension
   negotiated → 1002.
