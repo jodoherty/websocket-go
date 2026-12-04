@@ -7,7 +7,10 @@ const HTTP_BASE = process.env.WS_HTTP_BASE_URL;
 if (!BASE || !HTTP_BASE) {
   throw new Error("WS_BASE_URL/WS_HTTP_BASE_URL are not set — run via `make e2e` / `npm test` (global-setup.ts sets them)");
 }
-const TOKEN = process.env.DEMO_TOKEN ?? "demo-secret";
+const TOKEN = process.env.DEMO_TOKEN;
+if (!TOKEN) {
+  throw new Error("DEMO_TOKEN is not set — run via `make e2e` / `npm test` (global-setup.ts generates one)");
+}
 
 /**
  * Browsers send Origin on WebSocket handshakes, and the demo server applies

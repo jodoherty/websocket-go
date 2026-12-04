@@ -68,7 +68,18 @@ func main() {
 	healthAddr := flag.String("health-addr", "127.0.0.1:8444",
 		"plain-HTTP health-check listen address (:0 = ephemeral)")
 	report := flag.String("report", "", "host:port of a harness-owned callback listener to report the bound addresses to")
+	allowDefaultToken := flag.Bool("allow-default-token", false,
+		"allow the hardcoded demo-secret fallback token (a test-only escape hatch; never use on a reachable interface)")
 	flag.Parse()
+
+	// The demo's bearer credential must come from DEMO_TOKEN. Falling back to a
+	// hardcoded value on a reachable interface is an auth bypass — the
+	// credential has to be the operator's, not the repo's — so refusal to
+	// start is the only honest default. The explicit flag is the deliberate
+	// waiver (e.g. a local throwaway demo).
+	if msg := requireToken(os.Getenv("DEMO_TOKEN"), *allowDefaultToken); msg != "" {
+		log.Fatal(msg)
+	}
 
 	srv := &http.Server{
 		Addr:              *addr,
@@ -304,11 +315,29 @@ func tlsConfig(certsDir string) *tls.Config {
 	}
 }
 
+// requireToken is the startup gate on the demo's bearer credential: a
+// hardcoded fallback is never served by default, only with the explicit
+// waiver flag. It returns the fatal message, or "" when the demo may serve
+// (DEMO_TOKEN set, or the waiver passed).
+func requireToken(envToken string, allowDefault bool) string {
+	if envToken != "" {
+		return ""
+	}
+	if allowDefault {
+		return ""
+	}
+
+	return "DEMO_TOKEN is not set: the demo would serve the hardcoded demo-secret " +
+		"credential; set DEMO_TOKEN or pass -allow-default-token for an intentional local demo"
+}
+
 func token() string {
 	if envToken := os.Getenv("DEMO_TOKEN"); envToken != "" {
 		return envToken
 	}
 
+	// Reachable only with -allow-default-token (or a bug in the startup
+	// check above): the startup refuses to serve without DEMO_TOKEN.
 	return "demo-secret"
 }
 

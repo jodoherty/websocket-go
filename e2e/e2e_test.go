@@ -15,6 +15,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -41,6 +42,7 @@ import (
 var demoEnv = struct {
 	addr    string
 	certDir string
+	token   string
 }{}
 
 func TestMain(m *testing.M) {
@@ -105,10 +107,20 @@ func setup() (*exec.Cmd, func(), error) {
 	}
 	defer callback.Close()
 
+	// The demo's bearer credential is generated per run: the demo refuses
+	// to serve without DEMO_TOKEN, and the interop scripts read the same
+	// value from the environment.
+	tokenBytes := make([]byte, 24)
+	if _, randErr := rand.Read(tokenBytes); randErr != nil {
+		return nil, nil, fmt.Errorf("generate demo token: %w", randErr)
+	}
+	demoEnv.token = "e2e-" + fmt.Sprintf("%x", tokenBytes)
+
 	//nolint:gosec // the binary path is built from the repo root, not peer input.
 	demoCmd := exec.Command(demoBin,
 		"-addr", "127.0.0.1:0", "-health-addr", "127.0.0.1:0",
 		"-certs", demoEnv.certDir, "-report", callback.Addr().String())
+	demoCmd.Env = append(os.Environ(), "DEMO_TOKEN="+demoEnv.token)
 	demoCmd.Stdout = os.Stderr
 	demoCmd.Stderr = os.Stderr
 	err = demoCmd.Start()
@@ -343,6 +355,7 @@ func TestMTLSWithoutClientCertIsRefused(t *testing.T) {
 func TestInteropNodeClientAgainstGoServer(t *testing.T) {
 	//nolint:gosec // the base URL is the demo address we just started, not peer input.
 	cmd := exec.Command("node", "interop-node-client.mjs", "wss://"+demoEnv.addr)
+	cmd.Env = append(os.Environ(), "DEMO_TOKEN="+demoEnv.token)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("node ws client failed against Go server:\n%s (%v)", out, err)

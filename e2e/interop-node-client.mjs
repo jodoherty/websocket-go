@@ -85,8 +85,12 @@ ws.close();
 await new Promise((r) => setTimeout(r, 200));
 
 // 4. bearer token via header — something browsers cannot do
+const TOKEN = process.env.DEMO_TOKEN;
+if (!TOKEN) {
+  throw new Error("DEMO_TOKEN is not set — the demo server's bearer credential");
+}
 r = await echo(BASE + "/ws/bearer", "node bearer", {
-  headers: { Authorization: "Bearer demo-secret" },
+  headers: { Authorization: `Bearer ${TOKEN}` },
 });
 if (String(r.data) !== "node bearer") fails.push(`bearer echo: ${String(r.data)}`);
 

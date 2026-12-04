@@ -17,6 +17,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 
 function rootDir(): string {
   return path.resolve(__dirname, "..");
@@ -72,12 +73,18 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const callbackAddr = callback.address() as net.AddressInfo;
   const report = readReport(callback, 30_000);
 
+  // The demo's bearer credential is generated per run — the demo refuses
+  // to serve without DEMO_TOKEN, and the specs read the same value from
+  // the environment, never a repo-provided default.
+  const token = "e2e-" + crypto.randomBytes(24).toString("hex");
+  process.env.DEMO_TOKEN = token;
+
   const demo = spawn(demoBin, [
     "-addr", "127.0.0.1:0",
     "-health-addr", "127.0.0.1:0",
     "-certs", certDir,
     "-report", `${callbackAddr.address}:${callbackAddr.port}`,
-  ], { stdio: ["ignore", "inherit", "inherit"] });
+  ], { stdio: ["ignore", "inherit", "inherit"], env: { ...process.env } });
 
   const addrs = await report;
   if (addrs.length !== 2) {
