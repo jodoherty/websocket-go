@@ -18,6 +18,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -111,10 +112,11 @@ func setup() (*exec.Cmd, func(), error) {
 	// to serve without DEMO_TOKEN, and the interop scripts read the same
 	// value from the environment.
 	tokenBytes := make([]byte, 24)
-	if _, randErr := rand.Read(tokenBytes); randErr != nil {
+	_, randErr := rand.Read(tokenBytes)
+	if randErr != nil {
 		return nil, nil, fmt.Errorf("generate demo token: %w", randErr)
 	}
-	demoEnv.token = "e2e-" + fmt.Sprintf("%x", tokenBytes)
+	demoEnv.token = "e2e-" + hex.EncodeToString(tokenBytes)
 
 	//nolint:gosec // the binary path is built from the repo root, not peer input.
 	demoCmd := exec.Command(demoBin,
