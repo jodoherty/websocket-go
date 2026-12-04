@@ -249,6 +249,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -622,9 +623,17 @@ func WithPongHandler(handler func(payload []byte)) Option {
 // unbounded writes). A nil origin policy is repaired to the default as
 // well — an origin check is the one policy the library itself enforces,
 // so "no policy" is never the silent outcome of a misconfiguration.
+// A message size above the platform int range is clamped to math.MaxInt:
+// the guards convert the limit to int, and a readFramePayload make with
+// an unrepresentable length can panic — a configured limit this large is
+// already beyond what any build can serve, so clamp it rather than trust a
+// conversion.
 func sanitizeLimits(cfg *Config) {
 	if cfg.MaxMessageSize <= 0 {
 		cfg.MaxMessageSize = defaultMaxMessageSize
+	}
+	if cfg.MaxMessageSize > math.MaxInt {
+		cfg.MaxMessageSize = math.MaxInt
 	}
 	if cfg.IdleTimeout < 0 {
 		cfg.IdleTimeout = defaultIdleTimeout

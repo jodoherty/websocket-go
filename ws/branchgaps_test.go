@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -383,6 +384,15 @@ func TestSanitizeLimits(t *testing.T) {
 	if up.maxMessageSize != 1<<20 || up.idleTimeout != 0 || up.writeTimeout != 0 {
 		t.Errorf("explicit values not preserved: max=%d idle=%v write=%v",
 			up.maxMessageSize, up.idleTimeout, up.writeTimeout)
+	}
+
+	// A size above the platform int range is clamped instead of left to
+	// truncate — the guards convert the limit to int and readFramePayload
+	// sizes its buffer from it, and the clamp is also the only thing
+	// between a configured limit this large and a panic in make().
+	up = NewUpgrader(WithMaxMessageSize(math.MaxInt64))
+	if up.maxMessageSize != math.MaxInt {
+		t.Errorf("maxMessageSize = %d, want the math.MaxInt clamp %d", up.maxMessageSize, math.MaxInt)
 	}
 }
 
