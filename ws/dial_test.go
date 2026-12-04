@@ -151,50 +151,55 @@ func TestDialTarget(t *testing.T) {
 func TestClientHostHeaderMatchesURLAuthority(t *testing.T) {
 	t.Parallel()
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	t.Cleanup(func() { _ = ln.Close() })
-
-	capture := func() <-chan string {
+	// captureServer starts a raw listener and a goroutine that reads the
+	// request the client writes (the handshake never completes — the server
+	// never answers — so the assertion is always on the request bytes).
+	captureServer := func(t *testing.T) (listener net.Listener, addr string, request chan string) {
 		t.Helper()
-		acceptCh := make(chan string, 1)
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		request = make(chan string, 1)
 		go func() {
-			conn, acceptErr := ln.Accept()
+			conn, acceptErr := listener.Accept()
 			if acceptErr != nil {
 				return
 			}
 			defer conn.Close()
 			buf := make([]byte, 8<<10)
 			n, _ := conn.Read(buf)
-			acceptCh <- string(buf[:n])
+			request <- string(buf[:n])
 		}()
-		return acceptCh
+		return listener, listener.Addr().String(), request
 	}
 
 	t.Run("port-less URL", func(t *testing.T) {
 		t.Parallel()
-		acceptCh := capture()
+		_, addr, request := captureServer(t)
+		// The URL carries no port; the dial target is filled in from the
+		// scheme, and the dialer ignores the URL entirely (the same shape
+		// the WithDialer option documents), so only the Host header
+		// exercises the default-port-elision path.
+		dialer := func(_ context.Context, _ *url.URL) (net.Conn, error) {
+			return net.Dial("tcp", addr)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = Dial(ctx, "ws://127.0.0.1/ws",
-			WithDialer(func(_ context.Context, _ *url.URL) (net.Conn, error) {
-				return net.Dial("tcp", addr)
-			}))
-		req := <-acceptCh
+		_, _ = Dial(ctx, "ws://127.0.0.1/ws", WithDialer(dialer))
+		req := <-request
 		if !strings.Contains(req, "Host: 127.0.0.1\r\n") {
 			t.Fatalf("request = %q, want Host: 127.0.0.1 (no default port)", req)
 		}
 	})
 	t.Run("explicit port", func(t *testing.T) {
 		t.Parallel()
-		acceptCh := capture()
+		_, addr, request := captureServer(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, _ = Dial(ctx, "ws://"+addr+"/ws")
-		req := <-acceptCh
+		req := <-request
 		if !strings.Contains(req, "Host: "+addr+"\r\n") {
 			t.Fatalf("request = %q, want Host: %s (explicit port preserved)", req, addr)
 		}
