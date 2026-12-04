@@ -6,10 +6,8 @@ dated 2026-12-04. The audit is the input to this document; nothing in this
 file replaces it.
 
 Purpose: track every issue the audit raises, record the validity verdict of
-each, and pin the correction for the ones that survive. Assessment is done at
-the time of writing; corrections are pending and must be worked through in the
-order in *Correction plan* at the bottom (each item lists the gate evidence
-required before it is called done).
+each, and pin the correction for the ones that survive. Assessment is done;
+corrections are in progress. See the Status column and *Correction plan*.
 
 How to read the verdict column:
 
@@ -48,30 +46,30 @@ my own re-verification of the risky cases.
 
 ## Findings
 
-| ID | Sev | Verdict | One-line substance |
-|---|---|---|---|
-| M-1 | Medium | VALID | No per-message byte accounting on the write-side fragmentation path |
-| M-2 | Medium | VALID | `WithCheckOrigin(nil)` / zero-value `Upgrader` panics in `checkPolicy` |
-| M-3 | Medium | VALID | `doc/COMPRESSION.md` inverts offer-side and response-side window-bits semantics (code is right) |
-| M-4 | Medium | VALID (risk unbenchmarked) | Boundary-search probe has no per-connection budget; multi-segment wires multiply probe work |
-| L-1 | Low | VALID | Terminal transition takes the write mutex; a stalled writer delays the read side's terminal error |
-| L-2 | Low | VALID | Local `Close()` reads as `io.EOF`, indistinguishable from a peer's 1000 |
-| L-3 | Low | VALID | `int()` truncation / `make([]byte, size)` panic on 32-bit builds with a >2 GiB limit |
-| L-4 | Low | VALID | `negotiateCompression` doc comment contradicts the code and tests (unrecognized extension skipped, not fatal) |
-| L-5 | Low | VALID | Malformed duplicate/truncated comment block in `readData` |
-| L-6 | Low | VALID | Client sends an explicit default port in the `Host` header |
-| L-7 | Low | VALID | Default origin check rejects `Origin: null`, explicit default port, trailing slash, uppercase Host (all fail-closed) |
-| L-8 | Low | VALID | In-range `client_max_window_bits` 8–14 untested in the negotiation table |
-| L-9 | Low | VALID (observation) | No rate limiting on control traffic or per-second frame rate |
-| L-10 | Low | VALID | Declared-length buffer is bounded in bytes, not in wall-clock time (dribble peer) |
-| L-11 | Low | VALID (minor drift) | Five of twelve `DIFFERENCES.json` compat entries carry no peer evidence (one entry has witnesses, not zero observed entries) |
-| L-12 | Low | VALID (observation) | Termination is asserted by assumption, not by proof (`model/live/` is a scaffold) |
-| L-13 | Low | VALID | Demo server: credential-in-query and a hardcoded default token |
-| N-1 | Nit | VALID | `WithHeader` accepts an empty header name and non-printable bytes |
-| N-2 | Nit | VALID | Inbound close codes 1016–2999 accepted and echoed back on the wire |
-| N-3 | Nit | VALID | `checkSubprotocolEcho` accepts a leading empty token but rejects a trailing one |
-| N-4 | Nit | VALID | Public deadline setters silently co-own the deadline with the library |
-| N-5 | Nit | CONFIRMED SAFE | Error strings in close-frame reasons: no raw peer bytes; no action needed |
+| ID | Sev | Verdict | Status | One-line substance |
+|---|---|---|---|---|
+| M-1 | Medium | VALID | **DONE** (`c1b3271`) | No per-message byte accounting on the write-side fragmentation path |
+| M-2 | Medium | VALID | **DONE** (`d0231ed`) | `WithCheckOrigin(nil)` / zero-value `Upgrader` panics in `checkPolicy` |
+| M-3 | Medium | VALID | **DONE** (`e1fd680`) | `doc/COMPRESSION.md` inverts offer-side and response-side window-bits semantics (code is right) |
+| M-4 | Medium | VALID (measured here) | **DOC DONE** (`927f49f`) — probe-work multiplier documented in the ledger; per-connection budget still an owner decision | Boundary-search probe has no per-connection budget; multi-segment wires multiply probe work |
+| L-1 | Low | VALID | **DONE** (docs, `117cf3c`) | Terminal transition takes the write mutex; a stalled writer delays the read side's terminal error |
+| L-2 | Low | VALID | NOT DONE — owner decision (sentinel vs USAGE.md callout) | Local `Close()` reads as `io.EOF`, indistinguishable from a peer's 1000 |
+| L-3 | Low | VALID | **DONE** (`be890b9`) | `int()` truncation / `make([]byte, size)` panic on 32-bit builds with a >2 GiB limit |
+| L-4 | Low | VALID | **DONE** (`a4b2434`) | `negotiateCompression` doc comment contradicts the code and tests (unrecognized extension skipped, not fatal) |
+| L-5 | Low | VALID | **DONE** (`a4b2434`) | Malformed duplicate/truncated comment block in `readData` |
+| L-6 | Low | VALID | **DONE** (`d068348`) | Client sends an explicit default port in the `Host` header |
+| L-7 | Low | VALID | NOT DONE — optional; owner decision (normalize Host, explicit null handling) | Default origin check rejects `Origin: null`, explicit default port, trailing slash, uppercase Host (all fail-closed) |
+| L-8 | Low | VALID | **DONE** (`e1fd680`) | In-range `client_max_window_bits` 8–14 untested in the negotiation table |
+| L-9 | Low | VALID (observation) | **DONE** (docs, `117cf3c`) | No rate limiting on control traffic or per-second frame rate |
+| L-10 | Low | VALID | **DONE** (docs, `117cf3c`) | Declared-length buffer is bounded in bytes, not in wall-clock time (dribble peer) |
+| L-11 | Low | VALID (minor drift) | NOT DONE — verification work (Safari/WebKit + Python `websockets` e2e rows) | Five of twelve `DIFFERENCES.json` compat entries carry no peer evidence (one entry has witnesses, not zero observed entries) |
+| L-12 | Low | VALID (observation) | **DONE** (docs, `117cf3c`) | Termination is asserted by assumption, not by proof (`model/live/` is a scaffold) |
+| L-13 | Low | VALID | **DONE** (`86c0711`) | Demo server: credential-in-query and a hardcoded default token |
+| N-1 | Nit | VALID | **DONE** (`a4b2434`) | `WithHeader` accepts an empty header name and non-printable bytes |
+| N-2 | Nit | VALID | NOT DONE — owner decision (echo posture vs DIFFERENCES.json note) | Inbound close codes 1016–2999 accepted and echoed back on the wire |
+| N-3 | Nit | VALID | **DONE** (`a4b2434`) | `checkSubprotocolEcho` accepts a leading empty token but rejects a trailing one |
+| N-4 | Nit | VALID | **DONE** (`a4b2434`) | Public deadline setters silently co-own the deadline with the library |
+| N-5 | Nit | CONFIRMED SAFE | NO ACTION NEEDED | Error strings in close-frame reasons: no raw peer bytes; no action needed |
 
 Severity: M = Medium (fix soon), L = Low (fix when convenient),
 N = Nit (style/doc/clarity).
@@ -437,57 +435,67 @@ N = Nit (style/doc/clarity).
 ## Correction plan (ordered)
 
 Order follows the audit's Part 8, adjusted so doc-only items land first and
-code changes land behind their gates. Each item names the gate evidence
+code changes land behind their gates. Each item lists the gate evidence
 required before it is called done; do not call it done on inspection alone.
+**Status markers: `[x]` done · `[~]` partially done (doc path only) ·
+`[ ]` pending · `[?]` owner decision.**
 
-1. **M-3 + L-8** (doc + two test rows, no code): rewrite
-   `doc/COMPRESSION.md` section 4 (and the section-3 sentence at `:51-58`);
-   add offer-side `client_max_window_bits=8` and `=14` rows to
-   `ws/deflate_test.go` (asserting the granted behavior), plus a client-side
-   response-side window-bits assertion for `server_max_window_bits=8/15`
-   accepting `compress: true`. Gates: `go test ./ws/ -run 'TestNegotiate|TestVerify'`,
-   then `make mcdc && make test` (registry unchanged — no compound decisions
-   added/removed).
-2. **M-2** (`sanitizeLimits` + nil-guard): pick (a) or (b); extend
-   `sanitizeLimits`; add `TestSanitizeLimits` and a regression test for the
-   nil/panic case (`NewUpgrader(WithCheckOrigin(nil)).checkPolicy`). Gates:
-   `go test ./ws/ -run Sanitize`, full `make test`.
-3. **M-1** (write-side fragmentation accounting): new `fragBytes` state;
-   reject continuations whose running total exceeds `c.fc.maxMsg`; mirror the
-   read side; **MC/DC registry entries** for the new condition(s); new tests
-   (over-limit chain refused, within-limit chain works, `fragBytes` reset
-   paths). Gates: `make mcdc` (registry entries must match exactly),
-   `make mut` (the new guard needs its own mutant or reason to pass),
-   `make test`, `make race`.
-4. **M-4** (probe-work budget): either the per-connection budget with
-   `probeGuard.total` (needs an explicit ledger entry in
-   `model/cost/LEDGER.json` and a witness test — see AGENTS.md rule 3a) or the
-   documented 7.0× multiplier in `ENV:inflate-probe-work`'s `reason`. Gates:
-   `make cost`, `make mcdc`.
-5. **L-6** (Host header): fill default port for dialing only; Host from the
-   parsed host. Gates: `go test ./ws/ -run Dial`, `make mcdc`.
-6. **L-3** (32-bit clamp): clamp `MaxMessageSize` in `sanitizeLimits`;
-   `TestSanitizeLimits` row. Gates: `go test ./ws/ -run Sanitize`, `make test`.
-7. **Nits** — L-4 (one doc sentence), L-5 (delete the comment fragment),
-   N-1 (empty name + printable-ASCII check; small MC/DC surface — add
-   registry entries for the new check), N-3 (empty-token handling; two table
-   rows), N-4 (`SetReadDeadline`/`SetWriteDeadline` doc sentence). Gates:
-   `make mcdc`, `make test`.
-8. **L-11** (verification, not code): e2e rows for Safari/WebKit and Python
-   `websockets` (`doc/COMPATIBILITY.md:50-51`); then cite peers in the ledger
-   or re-label the driver. Full gates for e2e: `make e2e` (Playwright + Node
-   interop); the e2e harness is the slowest target in the gate.
-9. **L-7, L-2, L-1, L-9, L-10, L-12, L-13, N-2, N-5** — documented dos/don'ts
-   or docs only; see detail above. L-13 is a small `cmd/demo` change:
-   refusal to start without `DEMO_TOKEN` unless an explicit
-   `-allow-default-token` flag is passed (add a test).
-10. **Structural note** (strict-mode note in `model/impl/README.md`): doc-only.
-11. **AGENTS.md staleness**: 81→82 mutants (the code has 82; AGENTS.md says
-    81). One-line touch-up, owner sign-off per the README convention.
+1. `[x]` **M-3 + L-8** — `doc/COMPRESSION.md` section 4 (and the section-3
+   sentence) rewritten; offer-side `client_max_window_bits=8` and `=14` rows
+   added to `ws/deflate_test.go`, asserting the granted hint behavior. The
+   client-side response-side window-bits assertions (`server_max_window_bits=8`/
+   `=15` → `compress: true`) already existed. Gates: `go test ./ws/ -run
+   'TestNegotiate|TestVerify'`, `make mcdc`, `make test`. Done in `e1fd680`.
+2. `[x]` **M-2** — `sanitizeLimits` repairs a nil origin check to the default;
+   `checkPolicy` falls back to the default when the field is missing; the
+   zero-value `Upgrader` is documented as unsupported and degrades safely.
+   Option (b) chosen: nil means the default, never allow-all. Gates: `make
+   lint`, `make staticcheck`, `make mcdc`, `make test`. Done in `d0231ed`.
+3. `[x]` **M-1** — `fragBytes` tracks the running message total in
+   `trackFragState`; continuations whose running total exceeds
+   `c.fc.maxMsg` are refused before the wire; the refused total is kept so
+   the accounting is not washed away. New mutation `write-fragment-limit-flip`
+   (83 killed, nothing survived). No new compound decisions, so no registry
+   entries. Gates: `make mut`, `make mcdc`, `make lint`, `make test`.
+   Done in `c1b3271`.
+4. `[~]` **M-4** — documented the absolute cost in
+   `ENV:inflate-probe-work`'s `reason`, measured on this tree (~191 MB probe
+   work at the 16 MiB default limit, ~13.0x delivered, single-stream wire;
+   ~184 MB for a two-segment wire), including the recursion-per-message and
+   ceil(log2 wire) behaviour. **Not done: the per-connection budget over
+   `probeGuard.total` — an owner decision** (budget vs documented multiplier).
+   Gates for the budget when picked: `make cost`, `make mcdc`, a new ledger
+   entry and witness test. Done (doc part) in `927f49f`.
+5. `[x]` **L-6** — the Host header now carries the URL's authority; the
+   default port is filled for dialing only. Gates: `go test ./ws/ -run Dial`,
+   `make mcdc`, `make test`, `make race`. Done in `d068348`.
+6. `[x]` **L-3** — `sanitizeLimits` clamps `MaxMessageSize` to `math.MaxInt`.
+   Gates: `go test ./ws/ -run Sanitize`, `make mcdc`, `make lint`, `make test`.
+   Done in `be890b9`.
+7. `[x]` **Nits** — L-4 (doc comment), L-5 (comment fragment), N-1 (empty name
+   + printable ASCII, helpers, no compounds), N-3 (symmetric empty-token
+   handling + table test), N-4 (deadline doc comments). Gates: `make lint`,
+   `make staticcheck`, `make mcdc`, `make test`, `make fuzz`, `make race`.
+   Done in `a4b2434`.
+8. `[ ]` **L-11** (verification, not code): e2e rows for Safari/WebKit and
+   Python `websockets` (`doc/COMPATIBILITY.md:50-51`); then cite peers in the
+   ledger or re-label the driver. Gates for the rows: `make e2e` (Playwright +
+   Node interop — the slowest target).
+9. `[x]` **Doc-only bundle** — L-1 (`WithWriteTimeout` doc sentence), L-9 and
+   L-10 (`LEDGER.json` reasons), L-12 (`doc/CONFIDENCE.md` + `doc/MODEL-HYGIENE.md`
+   corollary), L-13 (demo refuses to serve without `DEMO_TOKEN` unless
+   `-allow-default-token`; harnesses pass a generated per-run token;
+   `TestRequireToken`), N-5 (no action). Gates: `make cost`, `make model-hygiene`,
+   `make e2e` (Go and Playwright — both spin up the demo). Done in `117cf3c`
+   and `86c0711`.
+10. `[x]` **Structural note** — `model/impl/README.md` notes strict mode is
+    designed, not shipped. Done in `117cf3c`. Gates: `make model-hygiene`.
+11. `[x]` **AGENTS.md staleness** — the mutant count now matches the registry
+    (83). Done in `117cf3c`.
 
-Items 1–3 are the highest value: 1 is wrong today (doc contradicts code and
-tests), 2 is the only panic reachable from a plausible API misuse, 3 is the
-only behavioral gap reachable from a peer's wire.
+**Still open (owner decisions):** M-4 budget, L-2 (`ErrLocalClose` sentinel),
+L-7 (Origin-check normalization), N-2 (echo posture), L-11 (untested peer rows —
+verification work). N-5 is closed (no action).
 
 ---
 
