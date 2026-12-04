@@ -619,7 +619,9 @@ func WithPongHandler(handler func(payload []byte)) Option {
 // never silently disable a protection: a non-positive message size, a
 // negative idle window, or a negative write bound falls back to the
 // library default. Zero keeps its documented meanings (disabled keepalive,
-// unbounded writes).
+// unbounded writes). A nil origin policy is repaired to the default as
+// well — an origin check is the one policy the library itself enforces,
+// so "no policy" is never the silent outcome of a misconfiguration.
 func sanitizeLimits(cfg *Config) {
 	if cfg.MaxMessageSize <= 0 {
 		cfg.MaxMessageSize = defaultMaxMessageSize
@@ -630,12 +632,17 @@ func sanitizeLimits(cfg *Config) {
 	if cfg.WriteTimeout < 0 {
 		cfg.WriteTimeout = defaultWriteTimeout
 	}
+	if cfg.CheckOrigin == nil {
+		cfg.CheckOrigin = defaultCheckOrigin
+	}
 }
 
 // WithCheckOrigin sets the origin policy. The default is strict same-origin
 // for requests that carry an Origin header (it must equal the request's
 // scheme and Host); requests without one — programmatic clients — are
-// allowed. See [NewUpgrader] for the rationale.
+// allowed. A nil check is repaired to the default (see `sanitizeLimits`):
+// origin protection is never silently removed by a misconfiguration. See
+// [NewUpgrader] for the rationale.
 //
 // The default compares against the request's Host exactly as received, so a
 // Host that carries an explicit default port ("example.com:80") counts as a
@@ -707,6 +714,12 @@ func WithDialTimeout(d time.Duration) Option {
 
 // Upgrader validates the HTTP portion of a WebSocket handshake and performs
 // the protocol switch to a [*Session].
+//
+// The zero value is not a configured upgrader: it carries no message size
+// limit (so not a single non-empty frame is accepted), no keepalive, no
+// compression, and — though the origin gate falls back to the default — no
+// other policy. Always create one with [NewUpgrader]; a zero-value Upgrader
+// is unsupported and fails closed.
 type Upgrader struct {
 	checkOrigin     func(r *http.Request) bool
 	subprotocols    []string
@@ -872,7 +885,14 @@ func checkWebSocketKey(writer http.ResponseWriter, request *http.Request) (strin
 // cross-origin browser is the cross-site WebSocket hijacking attack case.
 // Rejections write the HTTP error response themselves.
 func (u *Upgrader) checkPolicy(writer http.ResponseWriter, request *http.Request) *UpgradeError {
-	if !u.checkOrigin(request) {
+	check := u.checkOrigin
+	if check == nil {
+		// Zero-value Upgrader: the origin gate is the one policy the
+		// library itself enforces, so a missing check means the default
+		// policy, never a silent allow-all.
+		check = defaultCheckOrigin
+	}
+	if !check(request) {
 		return rejectStatus(writer, http.StatusForbidden, "origin not allowed")
 	}
 

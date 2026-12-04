@@ -1053,3 +1053,38 @@ func TestAbruptEndResolves1006AtEveryTruncationPoint(t *testing.T) {
 		})
 	}
 }
+
+// TestNilCheckOriginRepairedToDefault pins the origin-gate nil guard
+// (sanitizeLimits + checkPolicy): passing nil to WithCheckOrigin must not
+// panic and must never silently disable the one policy the library
+// itself enforces — the default check applies instead.
+func TestNilCheckOriginRepairedToDefault(t *testing.T) {
+	t.Parallel()
+
+	// The option path: sanitizeLimits repairs the nil to the default.
+	up := NewUpgrader(WithCheckOrigin(nil))
+	if up.checkOrigin == nil {
+		t.Fatal("NewUpgrader(WithCheckOrigin(nil)) kept a nil origin check; want the default")
+	}
+
+	// The zero-value path: unsupported, but it must degrade to the default
+	// policy — never panic, never allow every origin.
+	var zero Upgrader
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/ws", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	err := zero.checkPolicy(rec, req)
+	if err == nil {
+		t.Fatal("zero-value Upgrader accepted a foreign origin; want the default gate")
+	}
+	if err.Status != http.StatusForbidden {
+		t.Fatalf("rejection = %+v, want 403", err)
+	}
+
+	// And an origin-free request passes the default gate.
+	req2 := httptest.NewRequest(http.MethodGet, "http://example.com/ws", nil)
+	err = zero.checkPolicy(httptest.NewRecorder(), req2)
+	if err != nil {
+		t.Fatalf("no-Origin request rejected by the default gate: %v", err)
+	}
+}
