@@ -1686,13 +1686,15 @@ func parseWindowBits(value string) (int, error) {
 // Sec-WebSocket-Extension offer and returns the header value for the 101
 // response ("" = no extension: the connection runs uncompressed).
 //
-// A malformed offer — an unrecognized extension (RFC 6455 §9.1) or an
-// invalid parameter — fails the handshake. RFC 7692 §7 permits several
-// permessage-deflate offers as alternative configurations, ordered by
-// preference: the first alternative the server can honor wins. An
-// alternative that is well-formed but demands a smaller compressor window
-// than this implementation can use (server_max_window_bits below the full
-// 15 bits) is skipped, and the offer is declined — the response carries no
+// An unrecognized extension is skipped — the handshake completes with no
+// extension — rather than failing (RFC 6455 §4.2.2, §9.1: the verification
+// of what was accepted rides on the client). Malformed permessage-deflate
+// syntax fails the handshake. RFC 7692 §7 permits several permessage-deflate
+// offers as alternative configurations, ordered by preference: the first
+// alternative the server can honor wins. An alternative that is
+// well-formed but demands a smaller compressor window than this
+// implementation can use (server_max_window_bits below the full 15
+// bits) is skipped, and the offer is declined — the response carries no
 // extension and the connection proceeds uncompressed — when no alternative
 // can be honored (RFC 7692 §7.1.2.1).
 func negotiateCompression(groups []string) (string, error) {
@@ -2110,6 +2112,58 @@ func (h *cancelHook) stop() bool {
 	return true
 }
 
+const (
+	// printableMin and printableMax bound a header name: no space, no
+	// control bytes, no DEL.
+	printableMin = 0x21
+	printableMax = 0x7e
+	// printableValueMin bounds a header value: space is legal, control
+	// bytes and DEL are not.
+	printableValueMin = 0x20
+)
+
+// validateHeaderName reports whether headerKey is a non-empty visible-ASCII
+// token — and rejects the failure modes the line-break check cannot (empty
+// names, control bytes, DEL, NUL). The CR/LF check comes first so the
+// line-break message survives.
+func validateHeaderName(headerKey string) error {
+	if headerKey == "" {
+		return fmt.Errorf("%w: empty header name", errBadHeader)
+	}
+	if strings.ContainsAny(headerKey, "\r\n") {
+		return fmt.Errorf("%w: %s contains a line break", errBadHeader, headerKey)
+	}
+	for i := range headerKey {
+		if headerKey[i] < printableMin {
+			return fmt.Errorf("%w: %s contains a non-printable character", errBadHeader, headerKey)
+		}
+		if headerKey[i] > printableMax {
+			return fmt.Errorf("%w: %s contains a non-printable character", errBadHeader, headerKey)
+		}
+	}
+
+	return nil
+}
+
+// validateHeaderValue reports whether value is printable ASCII (space
+// allowed), rejecting control bytes and DEL. The CR/LF check comes first
+// so the line-break message survives.
+func validateHeaderValue(headerKey, value string) error {
+	if strings.ContainsAny(value, "\r\n") {
+		return fmt.Errorf("%w: %s value contains a line break", errBadHeader, headerKey)
+	}
+	for i := range value {
+		if value[i] < printableValueMin {
+			return fmt.Errorf("%w: %s value contains a non-printable character", errBadHeader, headerKey)
+		}
+		if value[i] > printableMax {
+			return fmt.Errorf("%w: %s value contains a non-printable character", errBadHeader, headerKey)
+		}
+	}
+
+	return nil
+}
+
 // writeHandshakeRequest writes the client's opening HTTP request to conn and
 // returns the Sec-WebSocket-Key it used, for verifying the server's
 // response later.
@@ -2151,12 +2205,17 @@ func writeHandshakeRequest(conn io.Writer, path, host string, subprotocols []str
 			strings.EqualFold(headerKey, extHeaderSingular):
 			continue
 		}
-		if strings.ContainsAny(headerKey, "\r\n") {
-			return "", fmt.Errorf("%w: %s contains a line break", errBadHeader, headerKey)
+		// A name and a value must be non-empty, visible, printable ASCII —
+		// anything else would emit an unparseable request line at a proxy
+		// that inspects or normalizes it, so refuse it before the wire.
+		headerErr := validateHeaderName(headerKey)
+		if headerErr != nil {
+			return "", headerErr
 		}
 		for _, value := range values {
-			if strings.ContainsAny(value, "\r\n") {
-				return "", fmt.Errorf("%w: %s value contains a line break", errBadHeader, headerKey)
+			valueErr := validateHeaderValue(headerKey, value)
+			if valueErr != nil {
+				return "", valueErr
 			}
 			fmt.Fprintf(&req, "%s: %s\r\n", headerKey, value)
 		}
@@ -2274,11 +2333,19 @@ func readHandshakeResponse(reader *bufio.Reader, key string, offered []string,
 func checkSubprotocolEcho(offered []string, echoed string) error {
 	selected := ""
 	for token := range strings.SplitSeq(echoed, ",") {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			// Empty tokens are ignored symmetrically — a leading, trailing,
+			// or repeated empty token must not reject a handshake or pick a
+			// selection on the server's behalf (RFC 2616 list-of-tokens is the
+			// same shape).
+			continue
+		}
 		if selected != "" {
 			return fmt.Errorf("%w: 101 response selected multiple subprotocols %q",
 				errHandshakeFailed, echoed)
 		}
-		selected = strings.TrimSpace(token)
+		selected = token
 	}
 	if selected == "" {
 		return nil // the server selected no subprotocol
@@ -2661,9 +2728,9 @@ func (c *RawConn) readData(frm frame) (Op, []byte, bool, int, error) {
 			// §6.2 names no failure mode, which is why the models' target sets for
 			// these wires admit the omission; we take neither branch of that silence,
 			// and answer with the code the violation actually carries: 1002 for a
-			// Answered on the wire: 1002 for a corrupt DEFLATE stream (a malformed
-			// payload under the framing RFC 6455 governs) and 1009 for a payload that
-			// overflows the message limit once expanded. The models pin the split.
+			// corrupt DEFLATE stream (a malformed payload under the framing RFC 6455
+			// governs) and 1009 for a payload that overflows the message limit once
+			// expanded. The models pin the split.
 			return 0, nil, false, decompressCloseCode(err), err
 		}
 
@@ -3654,15 +3721,20 @@ func (c *RawConn) RemoteAddr() net.Addr { return c.nc.RemoteAddr() }
 // LocalAddr returns this endpoint's network address.
 func (c *RawConn) LocalAddr() net.Addr { return c.nc.LocalAddr() }
 
-// SetReadDeadline sets the underlying connection's read deadline. When the
-// idle timeout keepalive is enabled it is overridden by the keepalive for
-// the duration of each blocking read; use WithIdleTimeout(0) to manage
-// deadlines yourself. On a stream that cannot enforce deadlines it is a
-// no-op.
+// SetReadDeadline sets the underlying connection's read deadline. The
+// library and the application co-own the deadline: when the idle timeout
+// keepalive is enabled it is overridden by the keepalive for the duration
+// of each blocking read, and an application-set deadline can be erased
+// when the library re-arms it — use WithIdleTimeout(0) to manage deadlines
+// yourself. On a stream that cannot enforce deadlines it is a no-op.
 func (c *RawConn) SetReadDeadline(t time.Time) error { return c.deadlines.SetReadDeadline(t) }
 
-// SetWriteDeadline sets the underlying connection's write deadline. On a
-// stream that cannot enforce deadlines it is a no-op.
+// SetWriteDeadline sets the underlying connection's write deadline. The
+// library and the application co-own the deadline: with the write bound
+// enabled the library overwrites it for the duration of each write and
+// then clears it, so a deadline the application sets is erased by the
+// next write — use WithWriteTimeout(0) for an application-managed bound.
+// On a stream that cannot enforce deadlines it is a no-op.
 func (c *RawConn) SetWriteDeadline(t time.Time) error { return c.deadlines.SetWriteDeadline(t) }
 
 // ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─

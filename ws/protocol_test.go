@@ -368,6 +368,24 @@ func TestSubprotocolEcho(t *testing.T) {
 	})
 }
 
+// TestSubprotocolEchoEmptyTokens pins the symmetric empty-token rule:
+// empty tokens on either side of the separator are ignored, so a leading
+// or trailing comma neither rejects the handshake nor picks a selection.
+func TestSubprotocolEchoEmptyTokens(t *testing.T) {
+	t.Parallel()
+	for _, echo := range []string{"a", ", a", "a,", "a, ", " , a", ",,", ", , ,"} {
+		subErr := checkSubprotocolEcho([]string{"a", "b"}, echo)
+		if subErr != nil {
+			t.Errorf("checkSubprotocolEcho(%q) = %v, want nil (empty tokens ignored)", echo, subErr)
+		}
+	}
+	// Two real tokens are still a multiple-selection rejection.
+	subErr := checkSubprotocolEcho([]string{"a", "b"}, "a, b")
+	if subErr == nil {
+		t.Error("two real tokens accepted; want multiple-selection rejection")
+	}
+}
+
 // TestHandshakeDuplicateSingleValueHeaders pins the RFC 6455 §4.1 rule
 // that Sec-WebSocket-Version and Sec-WebSocket-Key appear exactly once:
 // several header lines are a malformed handshake (400), and every
@@ -883,6 +901,59 @@ func TestClientRejectsLineBreakHeader(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "line break") {
 		t.Fatalf("line-break header key: %v, want line break rejection", err)
 	}
+}
+
+// TestClientRejectsNonPrintableHeader pins the stricter half of the
+// request-header validation: an empty header name, a name containing a
+// control or DEL byte, or a value containing a control byte — all refused
+// before the wire, without the line-break-shaped error the CR/LF check
+// carries.
+func TestClientRejectsNonPrintableHeader(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty name", func(t *testing.T) {
+		t.Parallel()
+		fc := &fakeConn{}
+		headers := http.Header{}
+		headers.Set("", "v")
+		_, err := writeHandshakeRequest(fc, "/ws", "example.com", nil, true, headers)
+		if err == nil || !strings.Contains(err.Error(), "empty header name") {
+			t.Fatalf("empty name: %v, want an empty-name rejection", err)
+		}
+	})
+	t.Run("control byte in name", func(t *testing.T) {
+		t.Parallel()
+		fc := &fakeConn{}
+		headers := http.Header{}
+		headers.Set("X-Test\x07", "v")
+		_, err := writeHandshakeRequest(fc, "/ws", "example.com", nil, true, headers)
+		if err == nil || !strings.Contains(err.Error(), "non-printable") {
+			t.Fatalf("control byte in name: %v, want a non-printable-name rejection", err)
+		}
+	})
+	t.Run("DEL in value", func(t *testing.T) {
+		t.Parallel()
+		fc := &fakeConn{}
+		headers := http.Header{}
+		headers.Set("X-Test", "a\x7fb")
+		_, err := writeHandshakeRequest(fc, "/ws", "example.com", nil, true, headers)
+		if err == nil || !strings.Contains(err.Error(), "non-printable") {
+			t.Fatalf("DEL in value: %v, want a non-printable-value rejection", err)
+		}
+	})
+	t.Run("space in value is legal", func(t *testing.T) {
+		t.Parallel()
+		fc := &fakeConn{}
+		headers := http.Header{}
+		headers.Set("X-Test", "a b c")
+		_, err := writeHandshakeRequest(fc, "/ws", "example.com", nil, true, headers)
+		if err != nil {
+			t.Fatalf("printable value with a space: %v, want success", err)
+		}
+		if !bytes.Contains(fc.written, []byte("X-Test: a b c\r\n")) {
+			t.Fatalf("request = %q, want the value emitted verbatim", fc.written)
+		}
+	})
 }
 
 // rawUpgrade performs a raw client handshake against the given upgrader
