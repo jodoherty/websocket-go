@@ -1988,7 +1988,12 @@ func dialConnWith(ctx context.Context, rawurl string, cfg *Config) (*RawConn, *C
 	// returned, so cancelling the establishment context afterwards cannot
 	// close an established session.
 	hook := installCancelHook(ctx, conn)
-	key, reqErr := writeHandshakeRequest(conn, path, host,
+	// The Host header carries the URL's authority, not the dial target: the
+	// expanded default port is needed only to reach the peer, and would
+	// make "ws://example.com/ws" send "Host: example.com:80" — legal but
+	// not what clients or browsers send, and not friendly to strict
+	// virtual-host matching.
+	key, reqErr := writeHandshakeRequest(conn, path, target.Host,
 		cfg.Subprotocols, cfg.Compression, cfg.Headers)
 	if reqErr != nil {
 		hook.stop()
