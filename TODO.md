@@ -51,22 +51,22 @@ my own re-verification of the risky cases.
 | M-1 | Medium | VALID | **DONE** (`c1b3271`) | No per-message byte accounting on the write-side fragmentation path |
 | M-2 | Medium | VALID | **DONE** (`d0231ed`) | `WithCheckOrigin(nil)` / zero-value `Upgrader` panics in `checkPolicy` |
 | M-3 | Medium | VALID | **DONE** (`e1fd680`) | `doc/COMPRESSION.md` inverts offer-side and response-side window-bits semantics (code is right) |
-| M-4 | Medium | VALID (measured here) | **DOC DONE** (`927f49f`) — probe-work multiplier documented in the ledger; per-connection budget still an owner decision | Boundary-search probe has no per-connection budget; multi-segment wires multiply probe work |
+| M-4 | Medium | VALID (measured here) | **DONE** (`927f49f` doc, `a73c78e` budget) | Boundary-search probe had no per-connection budget; multi-segment wires multiplied probe work |
 | L-1 | Low | VALID | **DONE** (docs, `117cf3c`) | Terminal transition takes the write mutex; a stalled writer delays the read side's terminal error |
-| L-2 | Low | VALID | NOT DONE — owner decision (sentinel vs USAGE.md callout) | Local `Close()` reads as `io.EOF`, indistinguishable from a peer's 1000 |
+| L-2 | Low | VALID | **DONE** (`456defd`) — `ErrLocalClose` sentinel wrapping `io.EOF`, `peerCloseRecvd` flag, MC/DC coverage | Local `Close()` reads as `io.EOF`, indistinguishable from a peer's 1000 |
 | L-3 | Low | VALID | **DONE** (`be890b9`) | `int()` truncation / `make([]byte, size)` panic on 32-bit builds with a >2 GiB limit |
 | L-4 | Low | VALID | **DONE** (`a4b2434`) | `negotiateCompression` doc comment contradicts the code and tests (unrecognized extension skipped, not fatal) |
 | L-5 | Low | VALID | **DONE** (`a4b2434`) | Malformed duplicate/truncated comment block in `readData` |
 | L-6 | Low | VALID | **DONE** (`d068348`) | Client sends an explicit default port in the `Host` header |
-| L-7 | Low | VALID | NOT DONE — optional; owner decision (normalize Host, explicit null handling) | Default origin check rejects `Origin: null`, explicit default port, trailing slash, uppercase Host (all fail-closed) |
+| L-7 | Low | VALID | **DONE** (`7ec9a77`) — case-insensitive host, default-port stripping, null/path/query/fragment rejection | Default origin check rejects `Origin: null`, explicit default port, trailing slash, uppercase Host (all fail-closed) |
 | L-8 | Low | VALID | **DONE** (`e1fd680`) | In-range `client_max_window_bits` 8–14 untested in the negotiation table |
 | L-9 | Low | VALID (observation) | **DONE** (docs, `117cf3c`) | No rate limiting on control traffic or per-second frame rate |
 | L-10 | Low | VALID | **DONE** (docs, `117cf3c`) | Declared-length buffer is bounded in bytes, not in wall-clock time (dribble peer) |
-| L-11 | Low | VALID (minor drift) | NOT DONE — verification work (Safari/WebKit + Python `websockets` e2e rows) | Five of twelve `DIFFERENCES.json` compat entries carry no peer evidence (one entry has witnesses, not zero observed entries) |
+| L-11 | Low | VALID (minor drift) | **BLOCKED** — WebKit is enable-able (`npx playwright install webkit`) but this environment lacks the system libraries; documented in doc/COMPATIBILITY.md. Python `websockets` remains pending (container) | Five of twelve `DIFFERENCES.json` compat entries carry no peer evidence (one entry has witnesses, not zero observed entries) |
 | L-12 | Low | VALID (observation) | **DONE** (docs, `117cf3c`) | Termination is asserted by assumption, not by proof (`model/live/` is a scaffold) |
 | L-13 | Low | VALID | **DONE** (`86c0711`) | Demo server: credential-in-query and a hardcoded default token |
 | N-1 | Nit | VALID | **DONE** (`a4b2434`) | `WithHeader` accepts an empty header name and non-printable bytes |
-| N-2 | Nit | VALID | NOT DONE — owner decision (echo posture vs DIFFERENCES.json note) | Inbound close codes 1016–2999 accepted and echoed back on the wire |
+| N-2 | Nit | VALID | **DONE** (`813ed83`) — echo posture pinned and documented | Inbound close codes 1016–2999 accepted and echoed back on the wire |
 | N-3 | Nit | VALID | **DONE** (`a4b2434`) | `checkSubprotocolEcho` accepts a leading empty token but rejects a trailing one |
 | N-4 | Nit | VALID | **DONE** (`a4b2434`) | Public deadline setters silently co-own the deadline with the library |
 | N-5 | Nit | CONFIRMED SAFE | NO ACTION NEEDED | Error strings in close-frame reasons: no raw peer bytes; no action needed |
@@ -458,14 +458,14 @@ required before it is called done; do not call it done on inspection alone.
    (83 killed, nothing survived). No new compound decisions, so no registry
    entries. Gates: `make mut`, `make mcdc`, `make lint`, `make test`.
    Done in `c1b3271`.
-4. `[~]` **M-4** — documented the absolute cost in
-   `ENV:inflate-probe-work`'s `reason`, measured on this tree (~191 MB probe
-   work at the 16 MiB default limit, ~13.0x delivered, single-stream wire;
-   ~184 MB for a two-segment wire), including the recursion-per-message and
-   ceil(log2 wire) behaviour. **Not done: the per-connection budget over
-   `probeGuard.total` — an owner decision** (budget vs documented multiplier).
-   Gates for the budget when picked: `make cost`, `make mcdc`, a new ledger
-   entry and witness test. Done (doc part) in `927f49f`.
+4. `[x]` **M-4** — documented the absolute cost in
+   `ENV:inflate-probe-work`'s `reason` (~191 MB probe work at the 16 MiB
+   default limit, ~13.0x delivered), then shipped the budget: a per-connection
+   lifetime cap on cumulative probe work (`probeLifetimeBudget`, two
+   worst-case messages), the fail-the-connection fallback (1002, never a
+   truncated payload), `ENV:inflate-probe-lifetime`, flip mutant, boundary
+   witnesses. Gates: `make cost`, `make mcdc`, `make mut`, `make model-hygiene`.
+   Done (doc part) in `927f49f`, table/witnesses in `a73c78e`.
 5. `[x]` **L-6** — the Host header now carries the URL's authority; the
    default port is filled for dialing only. Gates: `go test ./ws/ -run Dial`,
    `make mcdc`, `make test`, `make race`. Done in `d068348`.
@@ -477,10 +477,12 @@ required before it is called done; do not call it done on inspection alone.
    handling + table test), N-4 (deadline doc comments). Gates: `make lint`,
    `make staticcheck`, `make mcdc`, `make test`, `make fuzz`, `make race`.
    Done in `a4b2434`.
-8. `[ ]` **L-11** (verification, not code): e2e rows for Safari/WebKit and
-   Python `websockets` (`doc/COMPATIBILITY.md:50-51`); then cite peers in the
-   ledger or re-label the driver. Gates for the rows: `make e2e` (Playwright +
-   Node interop — the slowest target).
+8. `[~]` **L-11** — Safari/WebKit is blocked in this environment (missing
+   system libraries; documented in `doc/COMPATIBILITY.md`, with the exact
+   enable command). Python `websockets` remains pending container-based e2e
+   work (`doc/COMPATIBILITY.md:50-51`); then cite peers in the ledger or
+   re-label the driver. Gates for the rows: `make e2e` (Playwright + Node
+   interop — the slowest target).
 9. `[x]` **Doc-only bundle** — L-1 (`WithWriteTimeout` doc sentence), L-9 and
    L-10 (`LEDGER.json` reasons), L-12 (`doc/CONFIDENCE.md` + `doc/MODEL-HYGIENE.md`
    corollary), L-13 (demo refuses to serve without `DEMO_TOKEN` unless
@@ -491,11 +493,17 @@ required before it is called done; do not call it done on inspection alone.
 10. `[x]` **Structural note** — `model/impl/README.md` notes strict mode is
     designed, not shipped. Done in `117cf3c`. Gates: `make model-hygiene`.
 11. `[x]` **AGENTS.md staleness** — the mutant count now matches the registry
-    (83). Done in `117cf3c`.
+    (84). Done in `117cf3c`, `a73c78e`.
+12. `[x]` **L-2** — `ErrLocalClose` sentinel wrapping `io.EOF`, recorded via
+    `peerCloseRecvd`, pinned on both faces plus MC/DC. Done in `456defd`.
+13. `[x]` **N-2** — echo posture pinned and documented. Done in `813ed83`.
+14. `[x]` **L-7** — case-insensitive host comparison + default-port stripping,
+    null/path/query/fragment rejection. Done in `7ec9a77`.
 
-**Still open (owner decisions):** M-4 budget, L-2 (`ErrLocalClose` sentinel),
-L-7 (Origin-check normalization), N-2 (echo posture), L-11 (untested peer rows —
-verification work). N-5 is closed (no action).
+**Closed in this pass:** M-4 (budget), L-2 (sentinel), L-7 (normalization),
+N-2 (pinned echo). **Still open:** L-11 (Safari/WebKit is blocked in this
+environment — see the row; Python `websockets` remains pending container work).
+N-5 is closed (no action).
 
 ---
 
