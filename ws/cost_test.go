@@ -392,3 +392,62 @@ func TestReleaseScratchKeepsProportionalBuffers(t *testing.T) {
 		t.Fatalf("stale buffers kept: out %d B, wire %d B", raw.inflateBuf.Cap(), cap(raw.inflateWire))
 	}
 }
+
+// TestProbeLifetimeBudgetEnforced pins ENV:inflate-probe-lifetime: a
+// connection pre-loaded to the lifetime budget is refused before the
+// boundary search runs — the fallback is the connection failing, never a
+// silently truncated payload. The counter is cumulative over the
+// connection's life (the point of the lifetime envelope).
+func TestProbeLifetimeBudgetEnforced(t *testing.T) {
+	t.Parallel()
+	const limit = 64 << 10
+
+	// A single-stream wire still forces the final-block boundary search,
+	// the one place probe work scales with the search rather than the shape.
+	wire := zerosStream(t, 20<<10)
+
+	raw := compressedConn(limit)
+	raw.inflateProbe.total = probeLifetimeBudget(int64(limit))
+
+	_, err := raw.decompress(wire)
+	if err == nil {
+		t.Fatal("decompress at the lifetime budget = nil, want the budget failure")
+	}
+	if !errors.Is(err, errProbeBudgetExhausted) {
+		t.Fatalf("decompress at the budget = %v, want errProbeBudgetExhausted", err)
+	}
+	if !errors.Is(err, errProtocol) {
+		t.Fatalf("decompress at the budget = %v, want the protocol-violation wrapper (1002)", err)
+	}
+}
+
+// TestProbeLifetimeBudgetBoundary pins the other half: a connection with
+// just under the budget still delivers its search-heavy message, and the
+// next message on the same connection fails at the budget.
+func TestProbeLifetimeBudgetBoundary(t *testing.T) {
+	t.Parallel()
+	const limit = 64 << 10
+
+	wire := zerosStream(t, 20<<10)
+
+	raw := compressedConn(limit)
+	raw.inflateProbe.total = probeLifetimeBudget(int64(limit)) - 1
+
+	payload, err := raw.decompress(wire)
+	if err != nil {
+		t.Fatalf("decompress just under the budget = %v, want the delivery", err)
+	}
+	if len(payload) != 20<<10 {
+		t.Fatalf("payload = %d bytes, want 20 KiB", len(payload))
+	}
+
+	// The spent work pushes the counter past the budget: the next message
+	// on the same connection is refused at the budget.
+	_, err = raw.decompress(wire)
+	if err == nil {
+		t.Fatal("second decompress on the same connection = nil, want the budget failure")
+	}
+	if !errors.Is(err, errProbeBudgetExhausted) {
+		t.Fatalf("second decompress = %v, want errProbeBudgetExhausted", err)
+	}
+}

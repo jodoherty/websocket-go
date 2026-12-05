@@ -524,7 +524,7 @@ cmd/modelgate/  verification-artifact hygiene (doc/MODEL-HYGIENE.md): dependency
                 ledger vocabularies, the assumption ledger's schema, and the
                 RFC machines' frame-alphabet baseline (AXES.json + axis
                 markers). Static: no model runs, no container
-cmd/mut/        mutation gate: applies each of 83 curated security-relevant
+cmd/mut/        mutation gate: applies each of 84 curated security-relevant
                 one-spot rewrites (operator flips, bound changes, deleted
                 guards, constant shifts) to a scratch copy of the ws package
                 and requires the full test suite to kill it; a surviving

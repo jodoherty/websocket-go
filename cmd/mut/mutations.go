@@ -186,6 +186,13 @@ func decompressionMutations() []mutation {
 				"(decompression-bomb bound); inverting defeats the bound",
 		},
 		{
+			Name:        "probe-budget-flip",
+			Pattern:     "if c.inflateProbe.total >= budget {",
+			Replacement: "if c.inflateProbe.total > budget {",
+			Invariant: "the lifetime probe-work budget is inclusive: a connection whose cumulative probe work reaches the budget is refused; " +
+				"flipping the comparison fires the budget one message later",
+		},
+		{
 			Name:        "decompress-limit-boundary",
 			Pattern:     "if g.buf.Len()+len(p) > g.limit {",
 			Replacement: "if g.buf.Len()+len(p) >= g.limit {",
@@ -615,8 +622,8 @@ func originMutations() []mutation {
 	return []mutation{
 		{
 			Name:        "origin-check-drop",
-			Pattern:     "return origin == scheme+\"://\"+request.Host",
-			Replacement: "return true || origin == scheme+\"://\"+request.Host",
+			Pattern:     "return normalizeAuthority(scheme, parsed.Host) == normalizeAuthority(scheme, request.Host)",
+			Replacement: "return true || normalizeAuthority(scheme, parsed.Host) == normalizeAuthority(scheme, request.Host)",
 			Invariant:   "the default origin check must reject a cross-origin browser (cross-site WebSocket hijacking)",
 		},
 		{

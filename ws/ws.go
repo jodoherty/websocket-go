@@ -3971,7 +3971,15 @@ func (c *RawConn) decompress(src []byte) ([]byte, error) {
 	c.inflateBuf.Reset()
 	c.inflateLimit.limit = int(c.fc.maxMsg)
 	start := 0
+	budget := probeLifetimeBudget(c.fc.maxMsg)
 	for start < len(src) {
+		// The lifetime budget is the only bound on the cumulative probe
+		// work of a connection; it fires between messages, never mid-probe.
+		// A connection whose cumulative probe work has reached the budget is
+		// refused before the search begins.
+		if c.inflateProbe.total >= budget {
+			return nil, c.wrapDecompress(errProbeBudgetExhausted)
+		}
 		boundary := c.finalBlockBoundary(src, start)
 		if boundary < 0 {
 			// No final block in src[start:]: the last (non-final) stream,
@@ -4036,6 +4044,11 @@ func (c *RawConn) wrapDecompress(err error) error {
 		return fmt.Errorf("%w: %w: decompressed message exceeds the %d byte limit",
 			errProtocol, errMessageTooBig, c.fc.maxMsg)
 	}
+	if errors.Is(err, errProbeBudgetExhausted) {
+		// Wrapped as a protocol violation so the 7.1.7 SHOULD gets the honest
+		// reason; the read path answers it with 1002.
+		return fmt.Errorf("%w: %w", errProtocol, err)
+	}
 
 	return fmt.Errorf("%w: invalid compressed payload: %w", errProtocol, err)
 }
@@ -4096,6 +4109,23 @@ func (c *RawConn) finalBlockBoundary(src []byte, start int) int {
 	}
 
 	return low
+}
+
+// probeLifetimeBudget is the per-connection lifetime cap on the boundary
+// probe's inflated-byte work: two worst-case messages, where a worst-case
+// message is every probe at the size limit across (1 + ceil(log2 limit))
+// probes. The per-message envelope (the probeGuard) bounds a single message;
+// this bounds the sum across messages on a connection whose peer always
+// chooses the wire shape that forces the search. When the budget is
+// exhausted the connection is failed — the fallback is fail-the-connection,
+// never a silently truncated payload.
+func probeLifetimeBudget(maxMsg int64) int64 {
+	probes := 1
+	for remaining := maxMsg; remaining > 1; remaining >>= 1 {
+		probes++
+	}
+
+	return 2 * int64(probes) * (maxMsg + inflateCopyScratch)
 }
 
 // decompressCloseCode is the RFC 6455 §7.1.7 answer to a failed decompression of
@@ -4752,6 +4782,15 @@ var (
 	// no longer supports Reset, so per-message reuse is impossible.
 	errNoResetter = errors.New("ws: internal error: decompressor does not support reset")
 )
+
+// errProbeBudgetExhausted is recorded when the per-connection lifetime budget
+// on the boundary probe's inflated-byte work is exhausted. The budget is a
+// first-class resource bound, not a size verdict: it is answered with 1002
+// (a protocol failure), never a truncated payload — a peer whose messages
+// keep forcing the search is failed, not silently halved. Wrapped as a
+// protocol violation so the read path answers it exactly like a framing
+// failure.
+var errProbeBudgetExhausted = errors.New("ws: probe work budget exhausted")
 
 // errTransportAbnormalClose is the terminal error recorded when the transport
 // ends without a close frame (RFC 6455 §7.1.5): status 1006, which is never

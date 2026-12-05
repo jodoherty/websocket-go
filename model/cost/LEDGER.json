@@ -1,5 +1,16 @@
 [
-  {
+{
+  "id": "ENV:inflate-probe-lifetime",
+  "envelope": "lifetime_probe_inflate_bytes(conn) < 2 * (1 + ceil(log2(limit))) * (limit + inflateCopyScratch) — a message is refused once cumulative probe work reaches the budget, and an in-flight message completes (bounded by ENV:inflate-probe-work)",
+  "measured": "RawConn.inflateProbe.total (cumulative) driven to the budget directly: a pre-loaded connection at the budget is refused before the boundary search runs, and a connection with 1 byte of headroom delivers the message and then fails on the next — ws/cost_test.go TestProbeLifetimeBudgetEnforced / TestProbeLifetimeBudgetBoundary",
+  "tests": [
+    "TestProbeLifetimeBudgetEnforced",
+    "TestProbeLifetimeBudgetBoundary"
+  ],
+  "witness": "ws/cost_test.go (zerosStream builds the search-forcing single-stream wire; compressedConn pins the limit)",
+  "reason": "ENV:inflate-probe-work bounds a single message; nothing bounded the sum across messages on a connection whose peer always chooses the wire shape that forces the boundary search — the one place probe work scales with the search rather than the shape. The lifetime envelope bounds that sum as two worst-case messages and is pinned at the boundary; the counter is cumulative over the connection's life by design. A message is refused once its cumulative work reaches the budget, and the fallback is fail-the-connection (1002), never a silently truncated payload."
+},
+{
     "id": "ENV:inflate-probe-work",
     "envelope": "probe_inflate_bytes(message) <= (1 + ceil(log2(len(compressed)))) * (maxMessageSize + inflateCopyScratch)",
     "measured": "RawConn.inflateProbe.total diffed around one decompress() call — ws/cost_test.go TestProbeInflateWorkIsCappedBySizeLimit logs it per case: 98,304 bytes at a 64 KiB limit for wires inflating to 1 MiB, 16 MiB and 64 MiB (identical across all three, so the work does not track the peer's payload)",
