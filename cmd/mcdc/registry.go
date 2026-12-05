@@ -39,6 +39,7 @@ const (
 	testKeepaliveRetry          = "TestKeepaliveRetryAfterPartialFrame"
 	testDrain                   = "TestDrain"
 	testLocalCloseTerminalReads = "TestLocalCloseSentinelTerminalReads"
+	testDefaultCheckOrigin      = "TestDefaultCheckOriginNormalization"
 )
 
 // Subtest names reused across more than one trace.
@@ -550,6 +551,33 @@ func serverTraces() []decisionTrace {
 				// A write bound over a bare stream is refused; with the
 				// bound zeroed it is accepted.
 				{1, []bool{false, false}, []bool{false, true}, testMCDCStreamDeadlines, "write-set"},
+			},
+		},
+		// ws.go (defaultCheckOrigin): u.Path != "" || u.RawQuery != "" ||
+		// u.Fragment != "" — the well-formedness gate (Origin is a bare
+		// scheme://authority URL).
+		{
+			expr:       "parsed.Path != \"\" || parsed.RawQuery != \"\" || parsed.Fragment != \"\"",
+			conditions: []string{"parsed.Path != \"\"", "parsed.RawQuery != \"\"", "parsed.Fragment != \"\""},
+			pairs: []pairTrace{
+				// A path-bearing origin is rejected; the bare origin is accepted (cond0 flips).
+				{0, []bool{false, false, false}, []bool{true, false, false}, testDefaultCheckOrigin, "path"},
+				// A query-bearing origin is rejected; the bare origin is accepted (cond1 flips).
+				{1, []bool{false, false, false}, []bool{false, true, false}, testDefaultCheckOrigin, "query"},
+				// A fragment-bearing origin is rejected; the bare origin is accepted (cond2 flips).
+				{2, []bool{false, false, false}, []bool{false, false, true}, testDefaultCheckOrigin, "fragment"},
+			},
+		},
+		// ws.go (defaultCheckOrigin, nested sub-decision):
+		// u.Path != "" || u.RawQuery != ""
+		{
+			expr:       "parsed.Path != \"\" || parsed.RawQuery != \"\"",
+			conditions: []string{"parsed.Path != \"\"", "parsed.RawQuery != \"\""},
+			pairs: []pairTrace{
+				// A path-bearing origin is rejected; the bare origin is accepted (cond0 flips).
+				{0, []bool{false, false}, []bool{true, false}, testDefaultCheckOrigin, "path"},
+				// A query-bearing origin is rejected; the bare origin is accepted (cond1 flips).
+				{1, []bool{false, false}, []bool{false, true}, testDefaultCheckOrigin, "query"},
 			},
 		},
 	}

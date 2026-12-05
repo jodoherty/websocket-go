@@ -659,9 +659,13 @@ func sanitizeLimits(cfg *Config) {
 // origin protection is never silently removed by a misconfiguration. See
 // [NewUpgrader] for the rationale.
 //
-// The default compares against the request's Host exactly as received, so a
-// Host that carries an explicit default port ("example.com:80") counts as a
-// different origin. Behind a TLS-terminating proxy (request.TLS nil) the
+// The default compares the Origin's scheme and authority against the
+// request's, with one normalization: the host is case-insensitive and an
+// explicit default port is the same as the omitted port ("example.com:80"
+// and "example.com" are the same origin under http). An unparseable Origin
+// — or one that carries a path, query or fragment — is rejected, and the
+// opaque "null" that sandboxed iframes send is too. Behind a TLS-terminating
+// proxy (request.TLS nil) the
 // default derives the scheme as http, which is wrong in both directions:
 // a legitimate https origin is rejected, and — the dangerous case — a
 // browser page served from the same host over plain http (a different
@@ -1433,12 +1437,19 @@ func HandleRaw(handler func(r *http.Request, c *RawConn) error) http.Handler {
 }
 
 // defaultCheckOrigin enforces strict same-origin on requests that carry an
-// Origin header: it must equal the request's scheme and Host. Requests
-// without an Origin are allowed: browsers always send Origin, while
-// programmatic clients (this package's [Dial], curl, other libraries) usually
-// do not, so rejecting them would bar plain clients out by default. A
-// cross-origin browser is still rejected, because it always presents an
+// Origin header: the Origin's scheme and authority must equal the request's,
+// compared with the one normalization that cannot be wrong — the host is
+// case-insensitive and an explicit default port is the same as the omitted
+// port. Requests without an Origin are allowed: browsers always send Origin,
+// while programmatic clients (this package's [Dial], curl, other libraries)
+// usually do not, so rejecting them would bar plain clients out by default.
+// A cross-origin browser is still rejected, because it always presents an
 // Origin.
+//
+// The Origin must parse as a bare scheme://authority URL: a path, query or
+// fragment means it is not a well-formed Origin, and an Origin that fails
+// to parse is rejected. The opaque "null" — sandboxes and file:// pages —
+// is rejected too; no same-origin browser ever sends it.
 //
 // The scheme comes from request.TLS, so a request that reached the server
 // through a TLS-terminating proxy compares against http://<Host>; see
@@ -1452,8 +1463,53 @@ func defaultCheckOrigin(request *http.Request) bool {
 	if request.TLS != nil {
 		scheme = "https"
 	}
+	// The opaque null origin is never sent by a same-origin browser.
+	if origin == "null" {
+		return false
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	if parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	if strings.ToLower(parsed.Scheme) != scheme {
+		return false
+	}
 
-	return origin == scheme+"://"+request.Host
+	return normalizeAuthority(scheme, parsed.Host) == normalizeAuthority(scheme, request.Host)
+}
+
+// normalizeAuthority lowercases the host and strips the scheme's explicit
+// default port, so "example.com" and "example.com:443" compare equal — and
+// "EXAMPLE.com:80" and "example.com" too — while a non-default port is
+// kept. An authority with no port (a bare host, or a bracketed IPv6 literal)
+// is returned as-is, lowercased.
+func normalizeAuthority(scheme, authority string) string {
+	host, port, err := net.SplitHostPort(authority)
+	if err != nil {
+		host, port = authority, ""
+	}
+	if port == defaultPortForScheme(scheme) {
+		port = ""
+	}
+	host = strings.ToLower(host)
+	if port == "" {
+		return host
+	}
+
+	return net.JoinHostPort(host, port)
+}
+
+// defaultPortForScheme returns the scheme's default port as it appears in an
+// authority ("80" for http, "443" for https).
+func defaultPortForScheme(scheme string) string {
+	if scheme == "https" {
+		return "443"
+	}
+
+	return "80"
 }
 
 // headerContainsToken reports whether header key holds token in any of its

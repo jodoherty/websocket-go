@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1" //nolint:gosec // RFC 6455 mandates SHA-1 in the handshake
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -202,7 +203,7 @@ func TestPeerCloseEchoesAcceptedCodes(t *testing.T) {
 			t.Parallel()
 			payload := make([]byte, 2)
 			payload[0] = byte(code >> 8) //nolint:gosec // code fits two bytes by construction
-			payload[1] = byte(code)
+			payload[1] = byte(code)      //nolint:gosec // code fits two bytes by construction
 			errStr, reply := runPeerClose(t, payload)
 			if errStr == "EOF" {
 				t.Fatalf("code %d: connection reported clean, want the frame's code delivered", code)
@@ -1150,6 +1151,119 @@ func TestAbruptEndResolves1006AtEveryTruncationPoint(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDefaultCheckOriginNormalization pins the normalization in the default
+// origin check: host is case-insensitive, an explicit default port on either
+// side is the same as the omitted port, and an unparseable or path-bearing
+// Origin — or the opaque "null" — is rejected, while a real non-default
+// port difference is still rejected.
+func TestDefaultCheckOriginNormalization(t *testing.T) {
+	t.Parallel()
+
+	mk := func(origin, host string, withTLS bool) *http.Request {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "http://example.com/ws", nil)
+		r.Host = host
+		if withTLS {
+			r.TLS = &tls.ConnectionState{}
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		return r
+	}
+
+	t.Run("case-insensitive host", func(t *testing.T) {
+		t.Parallel()
+		if !defaultCheckOrigin(mk("https://EXAMPLE.com", "example.com", true)) {
+			t.Error("uppercase host in origin rejected; want accepted")
+		}
+	})
+	t.Run("default port on the origin", func(t *testing.T) {
+		t.Parallel()
+		if !defaultCheckOrigin(mk("https://example.com:443", "example.com", true)) {
+			t.Error("origin with explicit default port rejected; want accepted")
+		}
+	})
+	t.Run("default port on the request", func(t *testing.T) {
+		t.Parallel()
+		if !defaultCheckOrigin(mk("https://example.com", "example.com:443", true)) {
+			t.Error("request with explicit default port rejected; want accepted")
+		}
+	})
+	t.Run("non-default port difference is rejected", func(t *testing.T) {
+		t.Parallel()
+		if defaultCheckOrigin(mk("https://example.com:8443", "example.com", true)) {
+			t.Error("origin on a different port accepted; want rejected")
+		}
+	})
+	t.Run("http default port", func(t *testing.T) {
+		t.Parallel()
+		if !defaultCheckOrigin(mk("http://example.com:80", "example.com", false)) {
+			t.Error("http origin with explicit default port rejected; want accepted")
+		}
+	})
+	t.Run("opaque null", func(t *testing.T) {
+		t.Parallel()
+		if defaultCheckOrigin(mk("null", "example.com", true)) {
+			t.Error("null origin accepted; want rejected")
+		}
+	})
+	t.Run("path", func(t *testing.T) {
+		t.Parallel()
+		// Path present: rejected. No path: accepted — cond0 flips.
+		if defaultCheckOrigin(mk("https://example.com/evil", "example.com", true)) {
+			t.Error("origin with a path accepted; want rejected")
+		}
+		if !defaultCheckOrigin(mk("https://example.com", "example.com", true)) {
+			t.Error("bare origin rejected; want accepted")
+		}
+	})
+	t.Run("query", func(t *testing.T) {
+		t.Parallel()
+		// Query present: rejected. No query: accepted — cond1 flips.
+		if defaultCheckOrigin(mk("https://example.com?x=1", "example.com", true)) {
+			t.Error("origin with a query accepted; want rejected")
+		}
+		if !defaultCheckOrigin(mk("https://example.com", "example.com", true)) {
+			t.Error("bare origin rejected; want accepted")
+		}
+	})
+	t.Run("fragment", func(t *testing.T) {
+		t.Parallel()
+		// Fragment present: rejected. No fragment: accepted — cond2 flips.
+		if defaultCheckOrigin(mk("https://example.com#frag", "example.com", true)) {
+			t.Error("origin with a fragment accepted; want rejected")
+		}
+		if !defaultCheckOrigin(mk("https://example.com", "example.com", true)) {
+			t.Error("bare origin rejected; want accepted")
+		}
+	})
+	t.Run("trailing slash", func(t *testing.T) {
+		t.Parallel()
+		if defaultCheckOrigin(mk("https://example.com/", "example.com", true)) {
+			t.Error("origin with a trailing slash accepted; want rejected")
+		}
+	})
+	t.Run("different scheme", func(t *testing.T) {
+		t.Parallel()
+		if defaultCheckOrigin(mk("http://example.com", "example.com", true)) {
+			t.Error("http origin against a TLS request accepted; want rejected")
+		}
+	})
+	t.Run("suffix bypass", func(t *testing.T) {
+		t.Parallel()
+		if defaultCheckOrigin(mk("https://example.com.evil.example", "example.com", true)) {
+			t.Error("suffix-bypass origin accepted; want rejected")
+		}
+	})
+	t.Run("no origin header", func(t *testing.T) {
+		t.Parallel()
+		if !defaultCheckOrigin(mk("", "example.com", true)) {
+			t.Error("no-Origin request rejected; want allowed")
+		}
+	})
 }
 
 // TestNilCheckOriginRepairedToDefault pins the origin-gate nil guard
