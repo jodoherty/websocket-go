@@ -253,6 +253,11 @@ func BenchmarkDecompressHighRatio(b *testing.B) {
 			b.ResetTimer()
 
 			for range b.N {
+				// The per-connection lifetime budget fires after a few
+				// iterations of a search-heavy wire on one connection;
+				// this benchmark measures the per-message cost, so reset
+				// the cumulative counter each iteration.
+				raw.inflateProbe.total = 0
 				_, err := raw.decompress(wire)
 				if !errors.Is(err, errMessageTooBig) {
 					b.Fatalf("decompress(%d MiB inflated) = %v, want errMessageTooBig", inflated>>20, err)
