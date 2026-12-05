@@ -189,8 +189,8 @@ func decompressionMutations() []mutation {
 			Name:        "probe-budget-flip",
 			Pattern:     "if c.inflateProbe.total >= budget {",
 			Replacement: "if c.inflateProbe.total > budget {",
-			Invariant: "the lifetime probe-work budget is inclusive: a connection whose cumulative probe work reaches the budget is refused; " +
-				"flipping the comparison fires the budget one message later",
+			Invariant: "the lifetime probe-work budget is inclusive: a connection whose cumulative " +
+				"probe work reaches the budget is refused; flipping the comparison fires late",
 		},
 		{
 			Name:        "decompress-limit-boundary",
