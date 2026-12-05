@@ -302,6 +302,12 @@ when one is set, by the transport otherwise (bound it with `SetReadDeadline`
 before calling). On a session, pings are answered automatically while it runs,
 exactly as `ReadMessage` answers them.
 
+The answer the peer gets in the close frame echoes the peer's own code:
+the frame it sent is the authority for the closing exchange, so the echo
+keeps the peer's own frame consistent with the read side's resolution of it
+— a usable 1016–2999 code is echoed, not downgraded, exactly as browsers
+do. Records pinned on this posture: `TestPeerCloseEchoesAcceptedCodes`.
+
 There is deliberately no method that *waits* for the closing handshake
 without reading — only reading can finish it, and a blocking `Close` would
 deadlock the moment a handler closed from its own goroutine, which is the

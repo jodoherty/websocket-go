@@ -187,6 +187,33 @@ func TestMCDCCloseCode(t *testing.T) {
 	})
 }
 
+// TestPeerCloseEchoesAcceptedCodes pins the intentional echo posture: an
+// inbound close frame carrying a usable code — the IANA-reviewed
+// 1000–2999 range included — is delivered to the application AND echoed
+// back on the wire. Browsers do the same, and the peer's payload is the
+// authority for the closing exchange, so the answer frame answers it
+// rather than downgrading it. Records that the echo is deliberate; a
+// change here must be a declared decision.
+func TestPeerCloseEchoesAcceptedCodes(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range []int{1001, 1016, 2000, 2999, 3000, 3999, 4999} {
+		t.Run(fmt.Sprintf("code=%d", code), func(t *testing.T) {
+			t.Parallel()
+			payload := make([]byte, 2)
+			payload[0] = byte(code >> 8) //nolint:gosec // code fits two bytes by construction
+			payload[1] = byte(code)
+			errStr, reply := runPeerClose(t, payload)
+			if errStr == "EOF" {
+				t.Fatalf("code %d: connection reported clean, want the frame's code delivered", code)
+			}
+			if reply != code {
+				t.Fatalf("code %d: reply %d, want the peer's code echoed", code, reply)
+			}
+		})
+	}
+}
+
 // TestLocalCloseForbiddenCodes checks that local Close never puts a
 // must-not-set code on the wire: the close frame goes out with an empty
 // payload.
