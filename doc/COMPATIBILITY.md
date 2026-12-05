@@ -47,7 +47,7 @@ decision. The proposal below is marked as such until it is confirmed:
 |---|---|---|
 | Chromium, Firefox | promised | yes (Playwright) |
 | Node `ws` | promised | yes |
-| Safari / WebKit | promised | **no** — the biggest gap: a different DEFLATE and extension posture from Chromium |
+| Safari / WebKit | promised | **no** — the biggest gap: a different DEFLATE and extension posture from Chromium. A WebKit project can be added in `e2e/playwright.config.ts` (`{ name: "webkit", use: { ...devices["Desktop Safari"] } }`) plus `npx playwright install webkit && npx playwright install-deps webkit`; the browser downloads and the suite is ready, but this dev/CI environment lacks the WebKit system libraries (libgtk-4, graphene, libsecret, …), so the row stays blocked until a privileged install can be made |
 | Python `websockets` | promised | no |
 | Java (Tomcat, Jetty) | best-effort | no |
 | .NET `ClientWebSocket` | best-effort | no |
