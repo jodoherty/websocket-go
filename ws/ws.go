@@ -2432,6 +2432,11 @@ type RawConn struct {
 
 	state    atomic.Int32 // stOpen, stClosing, or stClosed
 	closeErr error        // valid once state == stClosed; guarded by c.mu
+	// peerCloseRecvd records that a Close frame from the peer was received —
+	// the read side only, so a plain atomic is enough. It is what separates
+	// a locally torn-down connection (no close frame ever received) from a
+	// peer-initiated clean end.
+	peerCloseRecvd atomic.Bool
 
 	idleTimeout  time.Duration
 	writeTimeout time.Duration
@@ -2588,6 +2593,14 @@ func (c *RawConn) ReadEvent() (Event, error) {
 		c.mu.Lock()
 		closeErr := c.closeErr
 		c.mu.Unlock()
+		// A connection torn down locally — by Close — before any close
+		// frame from the peer was ever received is abrupt: report the
+		// distinct sentinel wrapping io.EOF so the caller can tell it apart
+		// from a peer's clean close, which records nothing and reads as
+		// io.EOF.
+		if closeErr == nil && !c.peerCloseRecvd.Load() {
+			return Event{}, ErrLocalClose
+		}
 
 		return Event{}, terminalErr(closeErr)
 	}
@@ -2619,6 +2632,9 @@ func (c *RawConn) ReadEvent() (Event, error) {
 			if closeErr != nil {
 				return Event{}, closeErr
 			}
+			// The peer sent a close frame; whatever happens from here on,
+			// the teardown is not the connection's only end.
+			c.peerCloseRecvd.Store(true)
 			// The close is resolved: echo it if we haven't sent one ourselves,
 			// then close the transport and record the terminal; the next
 			// ReadEvent reports that terminal error.
@@ -3635,7 +3651,11 @@ func (c *RawConn) finalizeClose(code int, reason string) {
 // a bare `defer c.Close()` cleanup does when the application never said
 // goodbye. Close records no error of its own: how a connection ended is what
 // the read's terminal error reports, and a connection closed without being read
-// to its terminal reports a clean end rather than an invented one.
+// to its terminal reports a clean end rather than an invented one. A locally
+// closed connection therefore reads as [io.EOF] — the same shape as a peer's
+// clean close — but it is distinguishable on the error level: reads return
+// [ErrLocalClose], which wraps [io.EOF] and matches errors.Is(err,
+// ErrLocalClose) while still matching errors.Is(err, io.EOF).
 //
 // Close is idempotent and safe to call from any goroutine; only the first call
 // touches the transport. It returns the status of closing the transport.
@@ -4601,6 +4621,23 @@ func CloseCode(err error) (int, string, bool) {
 // terminal error, so without a sentinel a write after such a close would
 // report success for a frame that is never sent.
 var ErrClosed = errors.New("ws: connection closed")
+
+// ErrLocalClose is the terminal error a read reports on a connection torn
+// down locally — by [RawConn.Close] — before the peer sent a Close frame.
+// It wraps [io.EOF], so an errors.Is(err, io.EOF) check still matches the
+// clean-end signal and existing callers are unaffected, while
+// errors.Is(err, ErrLocalClose) tells the abrupt local teardown apart from
+// a peer's clean close — the peer resolves a local teardown to 1006
+// (RFC 6455 §7.1.5), and this sentinel carries the same information to the
+// side that closed the connection. It is returned by ReadEvent,
+// Session.ReadMessage and RawConn.Drain, like every other terminal error.
+var ErrLocalClose = localCloseError{}
+
+type localCloseError struct{}
+
+func (localCloseError) Error() string { return "ws: connection closed locally" }
+
+func (localCloseError) Unwrap() error { return io.EOF }
 
 // ErrNoDeadlineSupport is returned by [Upgrader.SessionOnStream] — and the
 // reason for a 501 from the extended-CONNECT branch of [Upgrader.Upgrade] —

@@ -37,6 +37,8 @@ const (
 	testFragWriteStart          = "TestWriteRejectsDataStartDuringFragment"
 	testUnquoteExtValue         = "TestUnquoteExtensionValue"
 	testKeepaliveRetry          = "TestKeepaliveRetryAfterPartialFrame"
+	testDrain                   = "TestDrain"
+	testLocalCloseTerminalReads = "TestLocalCloseSentinelTerminalReads"
 )
 
 // Subtest names reused across more than one trace.
@@ -45,6 +47,7 @@ const (
 	subtestBelow            = "below"
 	subtestAbove            = "above"
 	subtestCloseNotWritable = "close-not-writable"
+	subtestErrorTerminal    = "error-terminal"
 )
 
 // Condition strings reused across more than one trace.
@@ -360,6 +363,25 @@ func closeTraces() []decisionTrace {
 				// Bytes stopping mid-frame resolve to 1006 too; the same
 				// live-transport error does not.
 				{1, []bool{false, true}, []bool{false, false}, testMCDCTransportEnd, "unexpected-eof"},
+			},
+		},
+		// ws.go (ReadEvent): closeErr == nil && !c.peerCloseRecvd.Load() — the
+		// sentinel decision: a torn-down connection with nothing recorded and
+		// no close frame from the peer reads ErrLocalClose; anything else
+		// (a recorded terminal error, or the peer's own close received) reads
+		// the recorded terminal.
+		{
+			expr:       "closeErr == nil && !c.peerCloseRecvd.Load()",
+			conditions: []string{"closeErr == nil", "!c.peerCloseRecvd.Load()"},
+			pairs: []pairTrace{
+				// A recorded terminal error with no peer close received is
+				// returned as-is, not the local-teardown sentinel; the same
+				// state with nothing recorded reads the sentinel (the
+				// recorded-error flip).
+				{0, []bool{true, true}, []bool{false, true}, testLocalCloseTerminalReads, subtestErrorTerminal},
+				// A clean end with the peer close received reads io.EOF,
+				// not the sentinel (the received-close flip).
+				{1, []bool{true, true}, []bool{true, false}, testDrain, "cleanEndIsEOF"},
 			},
 		},
 	}

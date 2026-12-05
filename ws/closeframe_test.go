@@ -369,6 +369,10 @@ func TestDrain(t *testing.T) {
 		if !errors.Is(drainErr, io.EOF) {
 			t.Fatalf("Drain = %v, want io.EOF (clean end)", drainErr)
 		}
+		// A peer-initiated clean close is not the local-teardown sentinel.
+		if errors.Is(drainErr, ErrLocalClose) {
+			t.Fatalf("Drain = %v, want a peer-initiated clean end, not the local-teardown sentinel", drainErr)
+		}
 		<-done
 		_ = conn.Close()
 	})
@@ -446,6 +450,12 @@ func TestDrain(t *testing.T) {
 		if !errors.Is(drainErr, io.EOF) {
 			t.Fatalf("Drain after abrupt Close = %v, want io.EOF", drainErr)
 		}
+		// ...and the local teardown is distinguishable from a peer's clean
+		// close: ErrLocalClose wraps io.EOF, so the clean-end signal is
+		// preserved while errors.Is(err, ErrLocalClose) fires.
+		if !errors.Is(drainErr, ErrLocalClose) {
+			t.Fatalf("Drain after abrupt Close = %v, want ErrLocalClose (the local teardown)", drainErr)
+		}
 		_ = peer.Close()
 	})
 }
@@ -475,6 +485,66 @@ func TestSessionDrain(t *testing.T) {
 		t.Fatalf("Drain = %v, want close 4003 %q", drainErr, "server says")
 	}
 	<-serverDone
+}
+
+// TestLocalCloseSentinelTerminalReads pins the MC/DC pair behind the
+// sentinel condition in ReadEvent: a second read on a closed connection
+// returns the sentinel only when nothing was recorded and no close frame
+// from the peer arrived — a recorded error (a protocol failure that
+// terminated the connection earlier) is returned as-is instead.
+func TestLocalCloseSentinelTerminalReads(t *testing.T) {
+	t.Parallel()
+
+	t.Run("error-terminal", func(t *testing.T) {
+		t.Parallel()
+		// An unmasked frame from the peer: a masking violation that the
+		// server answers with 1002 and records the terminal.
+		fc := &fakeConn{data: []byte{0x81, 0x02, 'H', 'i'}}
+		c := newSession(newRawConn(fc, fc, false, 1<<20, 0, 0), nil)
+		_, _, firstErr := c.ReadMessage()
+		var first *CloseError
+		if firstErr == nil || !errors.As(firstErr, &first) || first.Code != StatusProtocolError {
+			t.Fatalf("ReadMessage = %v, want CloseError 1002", firstErr)
+		}
+
+		// The connection is closed now; the second read returns the
+		// recorded error — not the local-teardown sentinel, which is for
+		// a torn-down connection whose nothing was recorded.
+		_, _, secondErr := c.ReadMessage()
+		var again *CloseError
+		if !errors.As(secondErr, &again) || again.Code != StatusProtocolError {
+			t.Fatalf("second ReadMessage = %v, want the recorded CloseError 1002", secondErr)
+		}
+		if errors.Is(secondErr, ErrLocalClose) {
+			t.Fatalf("second ReadMessage = %v, want the recorded terminal, not the sentinel", secondErr)
+		}
+	})
+}
+
+// TestLocalCloseSentinel pins the local-teardown signal: a connection
+// torn down by Close before the peer sent a Close frame reads as io.EOF
+// (the clean-end signal) but also as ErrLocalClose — the abrupt teardown,
+// distinguishable from a peer's clean close at the error level.
+func TestLocalCloseSentinel(t *testing.T) {
+	t.Parallel()
+
+	server, client := pipeConnPair()
+	defer server.Close()
+
+	closeErr := client.Close()
+	if closeErr != nil {
+		t.Fatalf("Close = %v, want nil", closeErr)
+	}
+	_, _, err := client.ReadMessage()
+	if err == nil {
+		t.Fatal("ReadMessage after local Close = nil, want an error")
+	}
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("ReadMessage after local Close = %v, want io.EOF (the clean-end signal)", err)
+	}
+	if !errors.Is(err, ErrLocalClose) {
+		t.Fatalf("ReadMessage after local Close = %v, want ErrLocalClose (the abrupt local teardown)", err)
+	}
 }
 
 // TestPingAfterShutdownKeepsThePeersCloseCode pins the closing read against

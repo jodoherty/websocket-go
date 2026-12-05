@@ -85,6 +85,14 @@ it is.
      end the connection the same way but without a close frame
    - resets, timeouts → the error, directly or wrapped
 
+   A local `Close()` is one of those ends, and it reads as `io.EOF` —
+   the same shape as a peer's clean close. To tell the two apart,
+   check the error: a locally torn-down connection returns
+   `ErrLocalClose` (which wraps `io.EOF`, so `errors.Is(err, io.EOF)`
+   still matches), while a peer-initiated clean close returns `io.EOF`
+   itself — `errors.Is(err, ErrLocalClose)` is false. The peer, unlike
+   the local side, is told the abrupt teardown (1006, §7.1.5).
+
    The keepalive (default 60 s window) detects silently dead peers (crash,
    power loss, NAT expiry): a connection silent for one window is probed
    with a ping sent inline in the read path, and is considered dead if it is
