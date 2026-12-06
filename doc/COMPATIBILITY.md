@@ -47,12 +47,15 @@ decision. The proposal below is marked as such until it is confirmed:
 |---|---|---|
 | Chromium, Firefox | promised | yes (Playwright) |
 | Node `ws` | promised | yes |
-| Safari / WebKit | promised | **no** — the biggest gap: a different DEFLATE and extension posture from Chromium. A WebKit project can be added in `e2e/playwright.config.ts` (`{ name: "webkit", use: { ...devices["Desktop Safari"] } }`) plus `npx playwright install webkit && npx playwright install-deps webkit`; the browser downloads and the suite is ready, but this dev/CI environment lacks the WebKit system libraries (libgtk-4, graphene, libsecret, …), so the row stays blocked until a privileged install can be made |
 | Python `websockets` | promised | no |
 | Java (Tomcat, Jetty) | best-effort | no |
 | .NET `ClientWebSocket` | best-effort | no |
 | libwebsockets, Autobahn fuzzcases | best-effort | no (Autobahn reports would be pinned, not re-run) |
 | `golang.org/x/net/websocket` (legacy masking posture) | best-effort | no |
+
+Safari / WebKit is **not supported** (owner decision): the row is removed from
+this matrix, not silently treated as best-effort. Revisiting it means an
+explicit owner decision that re-adds the row, not a silent gap.
 
 Filling the "no" cells is harness work in `e2e/`, which may import anything — the
 stdlib-only rule binds `ws/ws.go` alone, so a Python or JVM peer costs a container,

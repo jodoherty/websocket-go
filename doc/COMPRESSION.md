@@ -249,7 +249,7 @@ directions; all run in the e2e gate (`make e2e`):
   the Go client offers the extension and the Node server accepts it; the test
   asserts `Session.Compressed()` and round-trips 512 KiB through Node's
   decompressor.
-- **Real browsers** (Playwright, Chromium + Firefox; WebKit is a documented gap — see `doc/COMPATIBILITY.md`): both engines offer
+- **Real browsers** (Playwright, Chromium + Firefox): both engines offer
   `permessage-deflate` by default — measured handshakes show Chromium
   sending `permessage-deflate; client_max_window_bits` and Firefox the bare
   token — and the suite *asserts* the negotiation rather than assuming it:

@@ -62,7 +62,7 @@ my own re-verification of the risky cases.
 | L-8 | Low | VALID | **DONE** (`e1fd680`) | In-range `client_max_window_bits` 8–14 untested in the negotiation table |
 | L-9 | Low | VALID (observation) | **DONE** (docs, `117cf3c`) | No rate limiting on control traffic or per-second frame rate |
 | L-10 | Low | VALID | **DONE** (docs, `117cf3c`) | Declared-length buffer is bounded in bytes, not in wall-clock time (dribble peer) |
-| L-11 | Low | VALID (minor drift) | **BLOCKED** — WebKit is enable-able (`npx playwright install webkit`) but this environment lacks the system libraries; documented in doc/COMPATIBILITY.md. Python `websockets` remains pending (container) | Five of twelve `DIFFERENCES.json` compat entries carry no peer evidence (one entry has witnesses, not zero observed entries) |
+| L-11 | Low | VALID (minor drift) | **PARTIAL** — Safari/WebKit is **not supported** (removed from the matrix, owner decision); Python `websockets` remains pending (container) | Five of twelve `DIFFERENCES.json` compat entries carry no peer evidence (one entry has witnesses, not zero observed entries) |
 | L-12 | Low | VALID (observation) | **DONE** (docs, `117cf3c`) | Termination is asserted by assumption, not by proof (`model/live/` is a scaffold) |
 | L-13 | Low | VALID | **DONE** (`86c0711`) | Demo server: credential-in-query and a hardcoded default token |
 | N-1 | Nit | VALID | **DONE** (`a4b2434`) | `WithHeader` accepts an empty header name and non-printable bytes |
@@ -330,7 +330,7 @@ N = Nit (style/doc/clarity).
 - Correction: for each of the five, either cite a peer + version in the
   ledger entries, or re-label the driver as robustness/compat-desire. Highest
   value work: fill the two promised-but-untested e2e rows
-  (`doc/COMPATIBILITY.md:50-51` — Safari/WebKit and Python `websockets`);
+  (`doc/COMPATIBILITY.md` — Python `websockets`; Safari/WebKit is not supported);
   those are the rows that would settle most of them. Then either clear
   `needsObservation` or re-label. This is verification work, not a code
   change — see the audit's Part 8 item 5.
@@ -477,12 +477,11 @@ required before it is called done; do not call it done on inspection alone.
    handling + table test), N-4 (deadline doc comments). Gates: `make lint`,
    `make staticcheck`, `make mcdc`, `make test`, `make fuzz`, `make race`.
    Done in `a4b2434`.
-8. `[~]` **L-11** — Safari/WebKit is blocked in this environment (missing
-   system libraries; documented in `doc/COMPATIBILITY.md`, with the exact
-   enable command). Python `websockets` remains pending container-based e2e
-   work (`doc/COMPATIBILITY.md:50-51`); then cite peers in the ledger or
-   re-label the driver. Gates for the rows: `make e2e` (Playwright + Node
-   interop — the slowest target).
+8. `[~]` **L-11** — Safari/WebKit is **not supported** (owner decision;
+   row removed from the matrix). Python `websockets` remains pending
+   container-based e2e work (`doc/COMPATIBILITY.md`); then cite peers in the
+   ledger or re-label the driver. Gates for the row: `make e2e` (Playwright +
+   Node interop — the slowest target).
 9. `[x]` **Doc-only bundle** — L-1 (`WithWriteTimeout` doc sentence), L-9 and
    L-10 (`LEDGER.json` reasons), L-12 (`doc/CONFIDENCE.md` + `doc/MODEL-HYGIENE.md`
    corollary), L-13 (demo refuses to serve without `DEMO_TOKEN` unless
@@ -501,9 +500,9 @@ required before it is called done; do not call it done on inspection alone.
     null/path/query/fragment rejection. Done in `7ec9a77`.
 
 **Closed in this pass:** M-4 (budget), L-2 (sentinel), L-7 (normalization),
-N-2 (pinned echo). **Still open:** L-11 (Safari/WebKit is blocked in this
-environment — see the row; Python `websockets` remains pending container work).
-N-5 is closed (no action).
+N-2 (pinned echo), Safari/WebKit (removed from the matrix, owner decision).
+**Still open:** L-11's Python `websockets` row plus the re-labeling of the
+`DIFFERENCES.json` compat entries it would settle. N-5 is closed (no action).
 
 ---
 
