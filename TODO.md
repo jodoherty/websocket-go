@@ -6,8 +6,9 @@ dated 2026-12-04. The audit is the input to this document; nothing in this
 file replaces it.
 
 Purpose: track every issue the audit raises, record the validity verdict of
-each, and pin the correction for the ones that survive. Assessment is done;
-corrections are in progress. See the Status column and *Correction plan*.
+each, and pin the correction for the ones that survive. Assessment and
+correction are both done: every numbered finding is closed (the table below
+is the record).
 
 How to read the verdict column:
 
@@ -62,7 +63,7 @@ my own re-verification of the risky cases.
 | L-8 | Low | VALID | **DONE** (`e1fd680`) | In-range `client_max_window_bits` 8–14 untested in the negotiation table |
 | L-9 | Low | VALID (observation) | **DONE** (docs, `117cf3c`) | No rate limiting on control traffic or per-second frame rate |
 | L-10 | Low | VALID | **DONE** (docs, `117cf3c`) | Declared-length buffer is bounded in bytes, not in wall-clock time (dribble peer) |
-| L-11 | Low | VALID (minor drift) | **PARTIAL** — Safari/WebKit is **not supported** (removed from the matrix, owner decision); Python `websockets` remains pending (container) | Five of twelve `DIFFERENCES.json` compat entries carry no peer evidence (one entry has witnesses, not zero observed entries) |
+| L-11 | Low | VALID (minor drift) | **DONE** (`845366a`) — Python `websockets` e2e row (17.4, container, both directions); `DIFF:deflate-stream-incomplete` gains third-party evidence (websockets emits that shape); the other four relabelled compat → safety | Five of twelve `DIFFERENCES.json` compat entries carry no peer evidence (one entry has witnesses, not zero observed entries) |
 | L-12 | Low | VALID (observation) | **DONE** (docs, `117cf3c`) | Termination is asserted by assumption, not by proof (`model/live/` is a scaffold) |
 | L-13 | Low | VALID | **DONE** (`86c0711`) | Demo server: credential-in-query and a hardcoded default token |
 | N-1 | Nit | VALID | **DONE** (`a4b2434`) | `WithHeader` accepts an empty header name and non-printable bytes |
@@ -336,6 +337,22 @@ N = Nit (style/doc/clarity).
   change — see the audit's Part 8 item 5.
 - **Do not** mark any of these entries `observed` based solely on the
   internal notes; the ledger rule requires a third-party citation.
+- **Resolution (this pass).** The Python `websockets` row landed in `make
+  e2e` (both directions, the peer pinned at 17.4 in `e2e/Containerfile`).
+  Empirically, websockets emits every compressed message as a DEFLATE stream
+  with no final block (BFINAL=0) and no RFC 7692 7.2.1 completion tail — the
+  canonical `DIFF:deflate-stream-incomplete` shape — so that entry now carries
+  a real third-party citation (peer + version + the e2e witness that
+  round-trips it, with the shape pinned on the wire by
+  `interop-websockets-client.py` so it cannot go stale silently). The other
+  four entries (padding-nonzero, tail-missing, malformed-tables,
+  http10-upgrade) have no emitting peer — the conforming e2e rows all pin
+  conforming emission — so per `doc/COMPATIBILITY.md`'s
+  "Evidence, and how it goes stale" policy ("an unevidenced compat claim is
+  tolerance someone would like to keep … it must be labeled as [security or
+  safety], not as compatibility") their driver is relabelled compat → safety,
+  with `needsObservation` retired. No new driver vocabulary: modelgate's
+  table carries the three commitments only.
 
 ### L-12 — Termination is asserted by assumption, not by proof
 
@@ -477,11 +494,18 @@ required before it is called done; do not call it done on inspection alone.
    handling + table test), N-4 (deadline doc comments). Gates: `make lint`,
    `make staticcheck`, `make mcdc`, `make test`, `make fuzz`, `make race`.
    Done in `a4b2434`.
-8. `[~]` **L-11** — Safari/WebKit is **not supported** (owner decision;
-   row removed from the matrix). Python `websockets` remains pending
-   container-based e2e work (`doc/COMPATIBILITY.md`); then cite peers in the
-   ledger or re-label the driver. Gates for the row: `make e2e` (Playwright +
-   Node interop — the slowest target).
+8. `[x]` **L-11** — Safari/WebKit is **not supported** (owner decision;
+   row removed from the matrix, `1529b9e`). Python `websockets` is now
+   covered: the e2e row runs both directions in the `make e2e-image`
+   container (the peer pinned at 17.4), the client leg pins the peer's
+   no-final-block wire shape and round-trips compressed traffic through the
+   Go server's lenient decompression, and the Go leg asserts compressed
+   negotiation, the 512 KiB round trip, and the 4001 close. Ledger
+   outcome: `DIFF:deflate-stream-incomplete` cites the peer and clears
+   `needsObservation`; the other four unevidenced compat entries relabel
+   compat → safety (the documented policy move). Gates: `make e2e`, `make
+   model-hygiene`, `make impl-model`, `make lint`, `make staticcheck`.
+   Done in `845366a`.
 9. `[x]` **Doc-only bundle** — L-1 (`WithWriteTimeout` doc sentence), L-9 and
    L-10 (`LEDGER.json` reasons), L-12 (`doc/CONFIDENCE.md` + `doc/MODEL-HYGIENE.md`
    corollary), L-13 (demo refuses to serve without `DEMO_TOKEN` unless
@@ -500,9 +524,10 @@ required before it is called done; do not call it done on inspection alone.
     null/path/query/fragment rejection. Done in `7ec9a77`.
 
 **Closed in this pass:** M-4 (budget), L-2 (sentinel), L-7 (normalization),
-N-2 (pinned echo), Safari/WebKit (removed from the matrix, owner decision).
-**Still open:** L-11's Python `websockets` row plus the re-labeling of the
-`DIFFERENCES.json` compat entries it would settle. N-5 is closed (no action).
+N-2 (pinned echo), Safari/WebKit (removed from the matrix, owner decision),
+and L-11 (the Python `websockets` e2e row plus the ledger relabels it made
+possible). **Still open:** nothing — every numbered finding is DONE, and
+N-5 is closed (no action).
 
 ---
 
@@ -528,13 +553,22 @@ is the only new file.
 
 ---
 
-## Open decisions
+## Decisions (record)
 
-- M-2: (a) allow-all-on-nil vs (b) default-on-nil — owner picks; either is
-  legal; the audit says (b) is safer for the origin gate.
-- N-2: echo-and-downgrade vs record-the-choice-in-DIFFERENCES.json — owner
-  picks; do not change wire behavior for this nit without a declared reason.
-- M-4: budget vs documented multiplier — owner picks; either is legal; the
-  budget is the stronger fix.
-- L-13: add the `-allow-default-token` flag vs keep the documented warning —
-  owner picks.
+All owner decisions from this audit are made; the record:
+
+- M-2: chose (b) — nil means the default origin check, never allow-all
+  (`d0231ed`).
+- N-2: chose record-the-choice — usable inbound codes (1016–2999 included)
+  are echoed, pinned by `TestPeerCloseEchoesAcceptedCodes` and documented in
+  `doc/USAGE.md` (`813ed83`).
+- M-4: chose the budget — the per-connection lifetime cap on cumulative probe
+  work with the 1002 fallback (`a73c78e`); the multiplier stays documented
+  in the ledger's `reason`.
+- L-13: chose the `-allow-default-token` flag — the demo refuses to serve
+  without `DEMO_TOKEN` unless waived (`86c0711`).
+- L-11 relabel: no conforming peer emits the four remaining lenient
+  shapes, so the driver relabel is compat → safety, not a new
+  "robustness" driver (modelgate's vocabulary is the three commitments);
+  the stream-incomplete entry stays compat because websockets 17.4 emits
+  that shape and the e2e now pins it (`845366a`).
