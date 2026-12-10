@@ -1,0 +1,18 @@
+# Toolchain for the Python `websockets` interop peer (doc/COMPATIBILITY.md).
+#
+# The official python image carries pip; the peer library is pinned to an
+# exact release so the compatibility matrix cites a version rather than a
+# name (doc/COMPATIBILITY.md: "the reason the entries cite versions rather
+# than names"). The image only needs rebuilding when the pin changes, not
+# when the interop scripts do.
+#
+# The image carries no repository content: e2e/ is mounted at run time,
+# so a script change never requires a rebuild (the same pattern as
+# model/Containerfile).
+FROM python:3.13
+
+# websockets 17.4. The asyncio implementation (websockets.asyncio.*) is the
+# protocol in 16+, so the interop scripts use it unconditionally.
+RUN pip install --no-cache-dir websockets==17.4
+
+WORKDIR /src

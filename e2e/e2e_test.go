@@ -463,3 +463,204 @@ func TestInteropGoClientAgainstNodeServer(t *testing.T) {
 		t.Fatalf("close from node = (code=%d reason=%q ok=%v err=%v), want 4001/bye from node", code, reason, ok, err)
 	}
 }
+
+// --- Cross-implementation interop (Python's `websockets` <-> this library) ---
+//
+// The Python peer runs in a container (e2e/Containerfile, built by
+// `make e2e-image`) rather than on the gate host: a Python peer is not an
+// assumed dependency the way node is, and the container is what the
+// compatibility matrix cites — the pinned release in the image, not the
+// floating latest (doc/COMPATIBILITY.md). The image name resolves through
+// WEBPY_IMAGE, exported by the Makefile, defaulting to the same value the
+// Makefile's ?= carries.
+
+// websocketsImage resolves the peer container image and fails the test with
+// the build command if it is absent, so a gate run without `make e2e`
+// says what to run rather than dying inside podman's pull path.
+func websocketsImage(t *testing.T) string {
+	t.Helper()
+	image := os.Getenv("WEBPY_IMAGE")
+	if image == "" {
+		image = "websocket-go-websockets:latest"
+	}
+
+	//nolint:gosec // the image name is the Makefile's export or a fixed default, not peer input.
+	out, err := exec.Command("podman", "image", "inspect", image).CombinedOutput()
+	if err != nil {
+		t.Fatalf("websockets peer image %q is missing (%s): run make e2e-image (podman: %v)",
+			image, bytes.TrimSpace(out), err)
+	}
+
+	return image
+}
+
+// newWebsocketsPeerCmd builds the podman command that runs one interop
+// script in the peer container with host networking: the client leg dials
+// the demo on the host's 127.0.0.1, and the server leg binds its own
+// ephemeral port on the host's 127.0.0.1 and reports it to a harness
+// reserved callback listener. podmanFlags carries leg-specific podman
+// options (the server leg's --cidfile); envVars pass variables into the
+// container — podman run does not inherit the CLI process's environment.
+func newWebsocketsPeerCmd(t *testing.T, image, script string, envVars, podmanFlags, args []string) *exec.Cmd {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cmdArgs := append([]string{"run", "--rm", "--network", "host", "-v", wd + ":/src"}, podmanFlags...)
+	for _, env := range envVars {
+		cmdArgs = append(cmdArgs, "-e", env)
+	}
+	cmdArgs = append(cmdArgs, image, "python3", "/src/"+script)
+	cmdArgs = append(cmdArgs, args...)
+	//nolint:gosec // G204: the runner is the fixed "podman" and every
+	// argument is a listener address this test reserved, the demo address,
+	// or the script name — never peer input.
+	return exec.Command("podman", cmdArgs...)
+}
+
+// runWebsocketsPeer runs one interop script to completion and returns its
+// combined output, with the podman failure appended when there is one.
+func runWebsocketsPeer(t *testing.T, image, script string, envVars, args []string) []byte {
+	t.Helper()
+	cmd := newWebsocketsPeerCmd(t, image, script, envVars, nil, args)
+	out, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		return append(out, fmt.Sprintf("\npodman: %v\n", runErr)...)
+	}
+
+	return out
+}
+
+func TestInteropWebsocketsClientAgainstGoServer(t *testing.T) {
+	image := websocketsImage(t)
+
+	out := runWebsocketsPeer(t, image, "interop-websockets-client.py",
+		[]string{"DEMO_TOKEN=" + demoEnv.token}, []string{"wss://" + demoEnv.addr})
+	if !websocketsClientPassed(out) {
+		t.Fatalf("python websockets client failed against Go server:\n%s", bytes.TrimSpace(out))
+	}
+	t.Logf("%s", strings.TrimSpace(string(out)))
+}
+
+// websocketsClientPassed reports whether the client script announced
+// success. The script prints a single "all checks passed" line to stdout on
+// success and a "FAIL" block to stderr (then exits non-zero) on any
+// failure, so the success line is the pass signal.
+func websocketsClientPassed(out []byte) bool {
+	return bytes.Contains(out, []byte("client interop: all checks passed"))
+}
+
+func TestInteropGoClientAgainstWebsocketsServer(t *testing.T) {
+	image := websocketsImage(t)
+
+	// The websockets server binds its own ephemeral ws listener and reports
+	// the actual address over a reserved callback listener — the same
+	// pattern as the node server leg — so the Go client learns the port
+	// without any fixed value.
+	callback, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer callback.Close()
+
+	// The server leg runs until torn down, so start it and read its report
+	// instead of blocking on the process. The cidfile names the container so
+	// cleanup can stop it directly: killing the podman CLI orphans the
+	// container.
+	cidfile := filepath.Join(t.TempDir(), "websockets-server.cid")
+	cmd := newWebsocketsPeerCmd(t, image, "interop-websockets-server.py",
+		nil, []string{"--cidfile", cidfile}, []string{callback.Addr().String()})
+	var serverOut lockedBuffer
+	cmd.Stdout = &serverOut
+	cmd.Stderr = &serverOut
+	startErr := cmd.Start()
+	if startErr != nil {
+		t.Fatalf("start websockets server: %v", startErr)
+	}
+	defer func() {
+		//nolint:gosec // G304: the cidfile path is t.TempDir() this test owns.
+		id, idErr := os.ReadFile(cidfile)
+		if idErr == nil && len(id) > 0 {
+			//nolint:gosec // the id is the cidfile this test wrote, not peer input.
+			_, _ = exec.Command("podman", "rm", "-f", strings.TrimSpace(string(id))).CombinedOutput()
+		}
+
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if out := serverOut.String(); out != "" {
+			t.Logf("websockets server output:\n%s", out)
+		}
+	}()
+
+	addrs, err := readReport(callback, 20*time.Second)
+	if err != nil {
+		out := strings.TrimSpace(serverOut.String())
+		t.Fatalf("websockets server did not report its port: %v (output: %s)", err, out)
+	}
+	if len(addrs) != 1 {
+		t.Fatalf("websockets server reported %d addresses, want 1", len(addrs))
+	}
+	peerAddr := addrs[0]
+	t.Logf("websockets server listening on %s", peerAddr)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c, err := ws.Dial(ctx, "ws://"+peerAddr, ws.WithIdleTimeout(0))
+	if err != nil {
+		t.Fatalf("Go client dial websockets server: %v", err)
+	}
+	defer c.Close()                                               // transport down, whatever is left
+	defer func() { _ = c.Shutdown(ws.StatusNormalClosure, "") }() // say goodbye first (LIFO)
+
+	// permessage-deflate must be negotiated (the websockets server accepts
+	// the Go client's offer), and a large compressible message must survive
+	// the round trip through Python's decompressor.
+	if !c.Compressed() {
+		t.Fatal("Compressed() = false, want true: permessage-deflate should be negotiated with the websockets server")
+	}
+	big := make([]byte, 1<<19) // 512 KiB of repetitive data
+	for i := range big {
+		big[i] = byte(i * 13)
+	}
+	wrErr := c.WriteMessage(ws.OpBinary, big)
+	if wrErr != nil {
+		t.Fatal(wrErr)
+	}
+	op, data, err := c.ReadMessage()
+	if err != nil || op != ws.OpBinary || len(data) != len(big) || !bytes.Equal(data, big) {
+		t.Fatalf("compressed binary echo via websockets = (op=%d len=%d err=%v)", op, len(data), err)
+	}
+
+	// Text and binary round-trips through the websockets server.
+	writeErr := c.WriteMessage(ws.OpText, []byte("hello from go"))
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	op, data, err = c.ReadMessage()
+	if err != nil || op != ws.OpText || string(data) != "hello from go" {
+		t.Fatalf("text echo via websockets = (%d, %q, %v)", op, data, err)
+	}
+	bin := []byte{0x00, 0x01, 0xfe, 0xff}
+	writeErr = c.WriteMessage(ws.OpBinary, bin)
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	op, data, err = c.ReadMessage()
+	if err != nil || op != ws.OpBinary || string(data) != string(bin) {
+		t.Fatalf("binary echo via websockets = (%d, %q, %v)", op, data, err)
+	}
+
+	// The websockets server closes with a custom code; the Go client must report it.
+	writeErr = c.WriteMessage(ws.OpText, []byte("close-me"))
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	_, _, err = c.ReadMessage()
+	code, reason, ok := ws.CloseCode(err)
+	if !ok || code != 4001 || reason != "bye from websockets" {
+		t.Fatalf("close from websockets = (code=%d reason=%q ok=%v err=%v), "+
+			"want 4001/bye from websockets", code, reason, ok, err)
+	}
+}

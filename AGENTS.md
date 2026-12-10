@@ -238,7 +238,9 @@ make coverage    # statement coverage
 make multiver    # build + vet + ws unit + Go e2e, all under -race, on
                 # go1.25.0 / go1.26.0 / go1.27.1 (browsers only on the
                 # default toolchain, via e2e)
-make e2e         # Go mTLS + Node `ws` interop both directions + Playwright
+make e2e         # Go mTLS + Node `ws` + Python `websockets` interop both
+                # directions (the Python row in the e2e-image container) +
+                # Playwright
 make e2e-connect # real extended-CONNECT round trips: HTTP/2 (RFC 8441) via
                 # the e2e/h2 module, HTTP/3 (RFC 9220) via the e2e/h3 module
 ```
@@ -745,8 +747,17 @@ e2e/            e2e suites:
                                  globalSetup above)
                 e2e_test.go      Go: mTLS positive path, and cross-implementation
                                  interop both directions (Node ws client -> Go server,
-                                 Go client -> Node ws server)
+                                 Go client -> Node ws server, Python websockets
+                                 client -> Go server, Go client -> Python
+                                 websockets server — the Python legs run in the
+                                 peer container)
                 interop-node-{client,server}.mjs
+                interop-websockets-{client,server}.py  the Python `websockets` interop
+                                 legs (the version pin lives in the image,
+                                 doc/COMPATIBILITY.md)
+                Containerfile    the Python `websockets` peer image (make e2e-image);
+                                 the image carries only the pinned toolchain, e2e/
+                                 is mounted at run time
                 h2/             separate module: a real x/net/http2 extended-CONNECT
                                 (RFC 8441) round-trip through Upgrader.Upgrade; runs
                                 on the go1.26 toolchain with http2xconnect=1 (make
@@ -763,7 +774,7 @@ Makefile        the repeatable gate: make gate (the full set) plus the
                     deflstream-gen / deflstate / deflstate-model /
                     deflstate-gen / model-hygiene / model-deletion /
                     model-axes / cost /
-                    live / branchcov / coverage / e2e targets
+                    live / branchcov / coverage / e2e e2e-image targets
 ```
 
 ## Release practice: the wire is not version-negotiable

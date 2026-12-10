@@ -7,33 +7,44 @@
     "status": "active",
     "rfc": "A DEFLATE stream ends in a block flagged BFINAL (RFC 1951 3.2.3); RFC 7692 7.2.1 describes a compressed message as a complete stream, so a stream that never reaches a final block is not the described shape.",
     "impl": "Delivered anyway: the accumulated bytes are decoded and the message is handed to the application, with the completion tail synthesised (deflateTailBytes) so the strict decoder can finish. The RFC-strict model treats it as a decompression failure.",
-    "observed": [],
-    "needsObservation": true,
-    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json; the third-party peer and version must be cited there before this entry stops being needs_observation. Also the R1 family of two machines: the rsv1 machine's 176 sweep cells (ws/testdata/deflate/DIFFS.json) and the stream table's 5126 rows (check_deflstreamprops I, ws/testdata/deflstream/oracle.json); the state machine's witness deliveries carry it inside the odd-shapes entry. Strict mode refuses it."
+    "observed": [
+      "Python websockets 17.4 (pinned in e2e/Containerfile): every compressed message it emits carries no final block (BFINAL=0) and no RFC 7692 7.2.1 completion tail — the client interop's compressed echoes are this shape (e2e/e2e_test.go:TestInteropWebsocketsClientAgainstGoServer), and the shape is pinned on the wire by e2e/interop-websockets-client.py so a peer change retires the evidence loudly rather than silently",
+      "ws/testdata/deflstream/NOTES.json (the accepted MAY:deflate-accept:stream-incomplete leniency)",
+      "ws/testdata/deflate/DIFFS.json (the rsv1 machine's 176 sweep cells)",
+      "ws/testdata/deflstream/oracle.json (the stream table's 5126 rows, check_deflstreamprops I)"
+    ],
+    "needsObservation": false,
+    "notes": "The third-party citation is the live e2e row above; the R1 family of two machines rides on it: the state machine's witness deliveries carry the shape inside the odd-shapes entry. Strict mode refuses it."
   },
   {
     "id": "DIFF:deflate-padding-nonzero",
     "title": "Accept non-zero padding bits in the last block",
-    "driver": "compat",
+    "driver": "safety",
     "pinned": false,
     "status": "active",
     "rfc": "RFC 1951 3.2.4 leaves the bits after the final code of a block unconstrained, so nothing is mandated; the strict model still names the canonical shape and calls a deviation malformed.",
     "impl": "Padding bits are ignored when the codes around them decode; the message is delivered.",
-    "observed": [],
-    "needsObservation": true,
-    "notes": "One of the accepted MAY leniencies in ws/testdata/deflstream/NOTES.json; the stream table's I partition counts its 51 rows (check_deflstreamprops I). The state machine's witness deliveries carry it inside the odd-shapes entry. Strict mode refuses it."
+    "observed": [
+      "ws/testdata/deflstream/NOTES.json (the accepted MAY:deflate-accept:padding-nonzero leniency)",
+      "ws/testdata/deflstream/oracle.json (the stream table's 51 rows, check_deflstreamprops I)"
+    ],
+    "needsObservation": false,
+    "notes": "Relabelled compat to safety (audit L-11, doc/COMPATIBILITY.md 'Evidence, and how it goes stale'): no promised peer emits non-zero padding bits — the e2e rows (Node ws, Python websockets, the browsers) are pinned at conforming emission — so the claim was never compatibility; it is the safety call that a non-malicious buggy encoder's message is delivered rather than the connection failed. The state machine's witness deliveries carry it inside the odd-shapes entry. Strict mode refuses it."
   },
   {
     "id": "DIFF:deflate-tail-missing",
     "title": "Accept a missing or odd 0x00 0x01 completion tail",
-    "driver": "compat",
+    "driver": "safety",
     "pinned": false,
     "status": "active",
     "rfc": "RFC 7692 7.2.2 prescribes the empty stored block (00 00 ff ff) as the tail that flushes a context-takeover stream at a message boundary; a payload without it is not what the section describes.",
     "impl": "Decodes without the tail, and accepts a tail that is not the prescribed octet pair. doc/CONFIDENCE.md records that interop forced this choice.",
-    "observed": [],
-    "needsObservation": true,
-    "notes": "Accepted leniency in ws/testdata/deflstream/NOTES.json (the stream table's I partition counts its single tail-missing row); the state machine's tail-shape witness deliveries carry the shape inside the odd-shapes entry. Cite the peer and version, or move this to strict-only acceptance. Strict mode refuses it."
+    "observed": [
+      "ws/testdata/deflstream/NOTES.json (the accepted MAY:deflate-accept:tail-missing leniency)",
+      "ws/testdata/deflstream/oracle.json (the stream table's single tail-missing row, check_deflstreamprops I)"
+    ],
+    "needsObservation": false,
+    "notes": "Relabelled compat to safety (audit L-11, doc/COMPATIBILITY.md 'Evidence, and how it goes stale'): no e2e peer emits a complete stream without the 7.2.1 tail — Python websockets' no-final-block wire is the stream-incomplete entry's shape, evidenced there — so this family's claim is the safety call that a peer with a different completion convention delivers rather than fails (the interop story in doc/COMPRESSION.md). The state machine's tail-shape witness deliveries carry the shape inside the odd-shapes entry. Strict mode refuses it."
   },
   {
     "id": "DIFF:deflate-odd-shapes",
@@ -53,7 +64,7 @@
   {
     "id": "DIFF:deflate-malformed-tables",
     "title": "Accept DEFLATE wires the RFC 1951 reference faults as malformed",
-    "driver": "compat",
+    "driver": "safety",
     "pinned": false,
     "status": "active",
     "rfc": "RFC 1951 3.2.2 fixes the canonical code construction, 3.2.5 the dynamic header (HLIT/HDIST/HLEN/NLEN), and 3.2.6 the fixed code lengths; a wire whose literal code is outside the canonical assignment (lit-badcode), whose dynamic header is inconsistent (len-nlen-mismatch), whose distance code points past the input (dist-too-far) or into a reserved slot (dist-reserved), or whose block type is the reserved 11 (btype-reserved) is malformed under that reading.",
@@ -64,20 +75,20 @@
       "ws/testdata/deflate/DIFFS.json (the rsv1 machine's R1 sweep: the 991 cells the strict layer faults and the implementation delivers)",
       "ws/testdata/deflstream/oracle.json (the stream table's I partition: the 198 rows attributed by spec fault, check_deflstreamprops I)"
     ],
-    "needsObservation": true,
-    "notes": "The per-shape witnesses are the ledger entries cited above; the RSV1 machine's own cells are the R1 sweep's, counted in ws/testdata/deflate/DIFFS.json. Strict mode refuses them (the rfc layer's 1002); a third-party citation of a peer that emits one of these shapes must land in the ledgers before this entry stops being needs_observation."
+    "needsObservation": false,
+    "notes": "Relabelled compat to safety (audit L-11, doc/COMPATIBILITY.md 'Evidence, and how it goes stale'): no e2e peer emits these wires — the implementation's canonical fixed table is a superset of the RFC's literal one, and no real encoder emits fixed blocks (the lit-badcode entry in ws/testdata/deflstream/NOTES.json) — so the claim was never compatibility; it is the safety call that the stdlib decoder's acceptance delivers the message rather than failing the connection, with the drop-in property fixing the decoder. The per-shape witnesses are the ledger entries cited above; the RSV1 machine's own cells are the R1 sweep's, counted in ws/testdata/deflate/DIFFS.json. Strict mode refuses them (the rfc layer's 1002)."
   },
   {
     "id": "DIFF:http10-upgrade",
     "title": "Accept an HTTP/1.0 Upgrade request",
-    "driver": "compat",
+    "driver": "safety",
     "pinned": false,
     "status": "active",
     "rfc": "RFC 6455 4.2.2 opens with the request-line grammar of HTTP/1.1 and the client is required to send 1.1; a 1.0 request line is outside the described handshake.",
     "impl": "Accepted: Upgrade does not check ProtoMajor, so a 1.0 client completes the handshake.",
     "observed": [],
-    "needsObservation": true,
-    "notes": "Legacy proxies are the reason to keep this. Strict mode requires 1.1; a deployment that needs the old behaviour opts in rather than everyone paying for it."
+    "needsObservation": false,
+    "notes": "Relabelled compat to safety (audit L-11, doc/COMPATIBILITY.md 'Evidence, and how it goes stale'): the legacy-proxy motivation is aspiration, not an observed peer — no e2e row sends a 1.0 request line — so it is the safety call that a deployment with a legacy component in the path completes the handshake rather than failing at the gate. Strict mode requires 1.1; a deployment that needs the old behaviour opts in rather than everyone paying for it."
   },
   {
     "id": "DIFF:abrupt-end-1006",

@@ -1,7 +1,9 @@
 GOLANGCI ?= golangci-lint
 MBT_IMAGE ?= websocket-go-model:latest
+WEBPY_IMAGE ?= websocket-go-websockets:latest
+export WEBPY_IMAGE
 
-.PHONY: all gate lint staticcheck test race fuzz bench coverage branchcov mcdc model-hygiene impl-model model-deletion model-axes utf8-model model model-image mbt-gen mbt-report close-model close-mbt-gen close-report deflate-model defl-gen defl-report deflstream deflstream-gen deflstate deflstate-model deflstate-gen cost cost-gen live mut multiver e2e e2e-h2 e2e-h3 e2e-connect demo certgen
+.PHONY: all gate lint staticcheck test race fuzz bench coverage branchcov mcdc model-hygiene impl-model model-deletion model-axes utf8-model model model-image mbt-gen mbt-report close-model close-mbt-gen close-report deflate-model defl-gen defl-report deflstream deflstream-gen deflstate deflstate-model deflstate-gen cost cost-gen live mut multiver e2e e2e-image e2e-h2 e2e-h3 e2e-connect demo certgen
 
 # The whole gate: strict lint (all linters), independent staticcheck
 # opinion, and the full test suite under the race detector.
@@ -275,6 +277,14 @@ live:
 model-image:
 	podman build -t $(MBT_IMAGE) model/
 
+# Build the Python `websockets` peer container (the doc/COMPATIBILITY.md
+# matrix row). Rebuild only when e2e/Containerfile changes — i.e. when the
+# pin changes, not when the interop scripts do (e2e/ is mounted at run
+# time). The e2e target builds it before the Go suite, whose websockets
+# legs read the image through WEBPY_IMAGE.
+e2e-image:
+	podman build -t $(WEBPY_IMAGE) e2e/
+
 # Regenerate the committed traces from the model: minimal frame sequences by
 # BFS over the machine, cross-checked for reachability against the
 # independent nuXmv encoding. Fails if the committed traces would change
@@ -297,7 +307,7 @@ mbt-gen: model-image
 # runtime, so it runs once on the default toolchain via the e2e target.
 # Toolchains download on first use.
 TOOLCHAINS ?= go1.25.0 go1.26.0 go1.27.1
-multiver:
+multiver: e2e-image
 	@for tc in $(TOOLCHAINS); do \
 		echo "multiver: $$tc"; \
 		GOTOOLCHAIN=$$tc go build ./... && \
@@ -311,7 +321,7 @@ multiver:
 # setup pretest (certgen + demo build, which playwright.config.ts's
 # webServer expects at ./.bin/demo) before the browser suite; npm ci is
 # idempotent and cheap when node_modules is current.
-e2e:
+e2e: e2e-image
 	go test -race ./e2e/
 	cd e2e && npm ci && npm test
 

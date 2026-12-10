@@ -31,6 +31,7 @@ Three consequences worth stating explicitly:
 |---|---|---|
 | Go (this library) ↔ Go | both | `e2e/e2e_test.go` |
 | Node `ws` | both | `e2e/e2e_test.go`, `interop-node-{client,server}.mjs` |
+| Python `websockets` 17.4 (pinned in `e2e/Containerfile`) | both | `e2e/e2e_test.go`, `interop-websockets-{client,server}.py` (the peer runs in the `make e2e-image` container) |
 | Chromium | both | `e2e/tests/ws.spec.ts` (echo, subprotocols, binary, bearer, mTLS, compression, close codes) |
 | Firefox | both | same suite |
 | `x/net/http2` extended CONNECT (RFC 8441) | client → us | `e2e/h2` |
@@ -47,7 +48,7 @@ decision. The proposal below is marked as such until it is confirmed:
 |---|---|---|
 | Chromium, Firefox | promised | yes (Playwright) |
 | Node `ws` | promised | yes |
-| Python `websockets` | promised | no |
+| Python `websockets` | promised | yes (the pinned release in `e2e/Containerfile`) |
 | Java (Tomcat, Jetty) | best-effort | no |
 | .NET `ClientWebSocket` | best-effort | no |
 | libwebsockets, Autobahn fuzzcases | best-effort | no (Autobahn reports would be pinned, not re-run) |
@@ -58,8 +59,10 @@ this matrix, not silently treated as best-effort. Revisiting it means an
 explicit owner decision that re-adds the row, not a silent gap.
 
 Filling the "no" cells is harness work in `e2e/`, which may import anything — the
-stdlib-only rule binds `ws/ws.go` alone, so a Python or JVM peer costs a container,
-not an architectural compromise.
+stdlib-only rule binds `ws/ws.go` alone. The Python cell was filled exactly that
+way (`e2e/Containerfile` pins the peer release; `make e2e` builds the image and
+the Go suite runs both legs), so a JVM peer would cost a container, not an
+architectural compromise.
 
 ## Evidence, and how it goes stale
 
